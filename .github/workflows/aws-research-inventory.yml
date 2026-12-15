@@ -1,0 +1,51 @@
+name: AWS research infrastructure inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aws-research-inventory.yml"
+permissions:
+  contents: read
+  id-token: write
+env:
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+  RESEARCH_VPC_ID: ${{ vars.RESEARCH_VPC_ID }}
+  RESEARCH_SUBNET_ID: ${{ vars.RESEARCH_SUBNET_ID }}
+  RESEARCH_SECURITY_GROUP_ID: ${{ vars.RESEARCH_SECURITY_GROUP_ID }}
+  RESEARCH_AMI_ID: ${{ vars.RESEARCH_AMI_ID }}
+  RESEARCH_PROJECT_TAG: ${{ vars.RESEARCH_PROJECT_TAG }}
+  RESEARCH_INSTANCE_PROFILE: ${{ vars.RESEARCH_INSTANCE_PROFILE }}
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 900
+          role-session-name: Paper1Inventory
+          retry-max-attempts: 2
+      - name: Read only regional capacity and resource counts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = "${{ vars.AWS_ACCOUNT_ID }}"
+          echo "INSTANCE_STATE_COUNTS"
+          aws ec2 describe-instances --query 'Reservations[].Instances[].State.Name' --output json | python -c 'import json,sys,collections; print(json.dumps(collections.Counter(json.load(sys.stdin))))'
+          echo "VPC_COUNT"
+          aws ec2 describe-vpcs --query 'length(Vpcs)' --output json
+          echo "SUBNET_COUNT"
+          aws ec2 describe-subnets --query 'length(Subnets)' --output json
+          echo "SECURITY_GROUP_COUNT"
+          aws ec2 describe-security-groups --query 'length(SecurityGroups)' --output json
+          echo "VOLUME_COUNT"
+          aws ec2 describe-volumes --query 'length(Volumes)' --output json
+          echo "INSTANCE_TYPE_CAPACITY"
+          aws ec2 describe-instance-types --instance-types c6i.xlarge c6i.large m6i.large --query 'InstanceTypes[].{Type:InstanceType,vCPU:VCpuInfo.DefaultVCpus,MemoryMiB:MemoryInfo.SizeInMiB}' --output json
+          echo "AVAILABLE_ZONE_COUNT"
+          aws ec2 describe-availability-zones --query 'length(AvailabilityZones[?State==`available`])' --output json
+          echo "Inventory complete. No infrastructure changes."

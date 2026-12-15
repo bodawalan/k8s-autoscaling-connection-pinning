@@ -1,0 +1,46 @@
+name: B5 redistribution pilot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/b5-redistribution-pilot.yml"
+      - "experiments/measure_pool_redistribution.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  redistribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+          pytest -q
+          python -m py_compile experiments/measure_pool_redistribution.py
+      - name: Start matched PostgreSQL
+        run: |
+          docker run -d --name postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=experiment -p 5432:5432 postgres:16-alpine postgres -c max_connections=100
+          for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U postgres -d experiment && exit 0; sleep 1; done
+          exit 1
+      - name: Run five redistribution replicates
+        run: |
+          python experiments/measure_pool_redistribution.py \
+            --dsn postgresql://postgres:postgres@127.0.0.1:5432/experiment \
+            --hold-ms 200 --replicates 5
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b5-redistribution-evidence
+          path: results/b5-redistribution/
+          if-no-files-found: warn
+          retention-days: 30

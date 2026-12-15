@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db-direct-loadgen
+  namespace: db-aware-autoscaling
+  labels:
+    app.kubernetes.io/name: db-direct-loadgen
+spec:
+  restartPolicy: Never
+  containers:
+    - name: loadgen
+      image: k8s-db-aware-autoscaling:latest
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          python experiments/run_direct_db_saturation.py \
+            --dsn postgresql://postgres:postgres@postgres:5432/experiment \
+            --concurrency 1,4,2,6,3,5,5,3,6,2,4,1,2,5,1,4,6,3 \
+            --warmup-seconds 5 \
+            --measure-seconds 25 \
+            --between-stage-seconds 3 \
+            --output /results/direct-db-lowend.json
+          rc=$?
+          echo "$rc" > /results/exit-code
+          touch /results/done
+          sleep 1800
+      resources:
+        requests:
+          cpu: 500m
+          memory: 256Mi
+        limits:
+          cpu: "2"
+          memory: 1Gi
+      volumeMounts:
+        - name: results
+          mountPath: /results
+  volumes:
+    - name: results
+      emptyDir: {}

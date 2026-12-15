@@ -1,0 +1,212 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.75in,columnsep=0.25in]{geometry}
+\usepackage{graphicx,booktabs,amsmath,microtype,hyperref,xcolor}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue}
+\setlength{\tabcolsep}{3.5pt}
+\newcommand{\rps}{req/s}
+
+\title{\vspace{-0.6in}Scaling Out Is Not Load Balancing:\\Client Connection Pinning Outweighs Database Connection Effects\\in Reactive Kubernetes Autoscaling}
+\author{Nishit Bodawala\\Independent researcher\\\small\texttt{[contact email]}}
+\date{Preprint, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Database-aware autoscaling work usually assumes that scaling a stateless tier multiplies database connections and that the multiplied connections are what hurt users. We tested that assumption on a three-host AWS testbed (K3s, FastAPI/asyncpg, PostgreSQL 16, k6 open-loop load ramping from 100 to 650 requests/s) with pre-registered protocols, counterbalanced orders, and four independent deployments per campaign (64 runs). Database capacity was not the dominant goodput constraint under the tested workload. Every pre-scaled deployment of 8, 16 or 20 pods served essentially all offered requests within the 400 ms service-level objective (SLO), whereas the CPU-based Horizontal Pod Autoscaler (HPA) served only 40--43\% (203--219 \rps{} of 507.8), with p99 latency near 2.9 s. Most requests still completed (failures about 0.05\%), but about 58\% missed the SLO. The deficit persisted after the deployment had scaled to 16--17 ready pods. Pods identified by name showed why: with client keep-alive, the two pods that existed before load began ran at 885--924 millicores against a 1-CPU limit and carried 57--65\% of application CPU in all twelve HPA-with-reuse deployments, while the median added pod used 15--61 millicores. Disabling client connection reuse, with no other change, raised HPA goodput to 507.5--507.8 \rps{} in all four deployments and spread CPU evenly across pods (initial pods 10--12\% of application CPU; busy-period max/median 1.05--1.14). Measuring full client-observed time, including connection setup, changed goodput by at most 0.1 \rps{} in a fourth campaign that replicated these results. Raising the HPA floor to 8 pods also recovered full goodput. Exceeding PostgreSQL's 100-connection limit by configuring 20 pods with 10 connections each did produce connection-slot errors, but they cost under 1.2\% of requests and about 1\% of goodput, and a transaction-mode PgBouncer removed them. For the evaluated service, how traffic reached new replicas mattered far more than how many database connections they opened. We release the protocols, code, and compact data, and discuss what this means for autoscaling benchmarks and for database-aware control.
+\end{abstract}
+
+\section{Introduction}
+Horizontal autoscaling is the default elasticity mechanism for stateless Kubernetes services. When each pod keeps its own database connection pool, scale-out multiplies the number of database sessions: $N$ replicas with pool size $p$ can hold up to $Np$ connections. A large body of work on soft resources, admission control and overload control (Section~\ref{sec:related}) motivates treating this multiplication as a first-order risk. Our own project started from the same premise. It set out to build a database-aware admission budget that would keep $Np$ below what the database can usefully serve.
+
+Our earlier exploratory campaigns did not support the premise. Changing the pool from 10 to 4 connections, or inserting PgBouncer, changed database-side query latency by up to 2.5$\times$ but SLO goodput by only about 7\%. In all of these configurations, more than half of the offered requests missed the SLO during a burst, although almost all of them completed. This paper asks where that goodput went. We answer with four pre-registered campaigns that separate four candidate causes: autoscaler lag, shared capacity, the database connection ceiling, and the way client connections are bound to pods.
+
+\paragraph{Findings.}
+\begin{enumerate}
+\item \textbf{Database capacity was not the dominant constraint.} Across all runs, at most 11 queries were active at once, database host CPU peaked at 47--74\%, and no connection-slot errors occurred unless the configured slot count exceeded the server limit (Sections~\ref{sec:resA}, \ref{sec:resB}).
+\item \textbf{Static capacity was sufficient; HPA was not.} Eight static pods served 99.6--100\% of offered requests within the SLO. HPA served 40--43\% in eight independent deployments (Section~\ref{sec:resA}).
+\item \textbf{The deficit is connection pinning, not only lag.} After HPA reached 16--17 pods, the two pods that existed before load began still ran near their CPU limit and carried 57--65\% of application CPU. Disabling client connection reuse, or starting HPA at 8 pods, recovered all goodput (Section~\ref{sec:resC}).
+\item \textbf{The connection ceiling is real but small here.} Configuring 120 or 200 database connections against a 100-connection server caused 0.25--1.19\% failures, which PgBouncer eliminated (Section~\ref{sec:resB}).
+\end{enumerate}
+\paragraph{Contribution and scope.} We do not claim to discover the mechanism. Connection-level load balancing and its interaction with long-lived connections are well known~\cite{maglev2016,polencic2024,redhat2022}, and earlier HPA studies observed that traffic withheld from new pods raises latency on the existing ones~\cite{nguyen2020}. Our contribution is (i) a replicated, pre-registered measurement of how large the effect is relative to the database-connection effects that motivate database-aware autoscaling, for one evaluated service; (ii) direct evidence, by pod identity, that the load stays on the pods present at load start; and (iii) a benchmark-validity lesson, namely that an autoscaling or database-aware evaluation run with a keep-alive load generator can attribute to the autoscaler or the database what is actually a load-balancing effect. Our results are scoped to single-node K3s with NodePort ingress, one Python service and the tested workload. We have not tested production clients.
+
+\section{Background}
+\paragraph{HPA.} The Kubernetes HPA periodically compares average CPU utilisation (relative to the pod's CPU request) with a target and changes the replica count~\cite{k8shpa}. Scale-up is limited by policy, metric delay and pod start time.
+
+\paragraph{Service load balancing.} A ClusterIP or NodePort Service is implemented by kube-proxy rules that, by default, select a backend pod at random when a client connects~\cite{k8sservice}; connection tracking then keeps the rest of that connection on the same pod. All later HTTP/1.1 requests on a kept-alive connection go to the same pod. Pods added later receive only new connections.
+
+\paragraph{Client connection reuse.} Load generators and HTTP client libraries reuse connections by default. In k6, each virtual user (VU) keeps its own connections, and the \texttt{noConnectionReuse} option disables keep-alive connections~\cite{k6options}. With an arrival-rate executor, k6 activates VUs on demand~\cite{k6arrival}, so the set of open connections reflects the replica set that existed when each VU first connected.
+
+\section{Testbed and Method}
+\label{sec:method}
+\paragraph{Hosts and software.} Each deployment provisions three fresh EC2 instances in one subnet (us-east-1): an application host (c6i.2xlarge, 8 vCPU) running single-node K3s v1.37.2; a database host (m6i.large, 2 vCPU) running PostgreSQL 16 with \texttt{max\_connections=100}; and a load host (c6i.large) running k6 v0.57.0. The service is FastAPI on one Uvicorn process per pod with an asyncpg pool (minimum 0). Each pod requests 250m CPU with a limit of 1 CPU. Hosts are destroyed after each deployment, and every workflow verifies that no instances or volumes remain.
+
+\paragraph{Workload.} k6 drives an open-loop ramping arrival rate: 100$\rightarrow$350 \rps{} in 45 s, 350$\rightarrow$650 in 45 s, a 120 s hold at 650, and 30 s down to 100 (240 s total; the mean offered rate is 507.8 \rps). Each request does 4 ms of CPU work and one indexed query on a 100,000-row table; 10\% are updates. A request is \emph{good} if it returns HTTP 200 within 400 ms of k6's request duration (sending, waiting and receiving; it excludes connection setup~\cite{k6metrics}). \emph{SLO goodput} is the count of good requests divided by the scheduled 240 s. An HTTP failure (non-200 or timeout) is distinct from an SLO miss (a 200 that took longer than 400 ms). Campaign D adds a second definition based on full client-observed time (Section~\ref{sec:resD}). The client timeout is 5 s. Requests reach the service through a NodePort on the application host.
+
+\paragraph{HPA.} When used, the HPA has a minimum of 2 pods (8 in one treatment) and a maximum of 20, with a 70\% CPU target, a scale-up of at most 100\% or 4 pods per 60 s, and a 300 s scale-down stabilisation window.
+
+\paragraph{Design.} A \emph{group} is one fresh deployment that runs all four treatments of a campaign in a Williams-design order. Across four groups, each treatment appears once in each position and follows each other treatment once. The database table is reset before every run. Each group is a unit of replication ($n=4$ per treatment). Protocols with pre-specified readings were committed to the repository before the first run of each campaign. Amendments are append-only, dated, and reported (Section~\ref{sec:integrity}).
+
+\paragraph{Measurements.} We record k6 run-level and 10 s window-level metrics, database sessions by state, and database host CPU (from \texttt{/proc/stat}) every 2 s. We also sample ready pods and per-pod CPU from \texttt{kubectl top} every 2--3 s and count connection-slot errors in the PostgreSQL log.
+
+\paragraph{Campaigns.}
+\textbf{A (lag vs capacity):} pool 4, direct to PostgreSQL; HPA vs static 8, 16 and 20 pods.
+\textbf{B (connection ceiling):} 20 static pods with pools of 4, 6 and 10 (80, 120 and 200 configured slots against 97 usable), plus pool 10 through PgBouncer in transaction mode (20 server connections; client limit raised to 600 so it does not bind).
+\textbf{C (pinning):} pool 4; HPA with and without client connection reuse, static 8 without reuse (a cost-of-no-reuse control), and HPA with a floor of 8.
+\textbf{D (full latency):} Campaign C repeated with k6 also recording the wall-clock time around each request, so that connection setup is included; designed after an external pre-submission review.
+
+\paragraph{Statistics.} With $n=4$, the smallest attainable exact two-sided sign-flip $p$-value is 0.125. We therefore make no significance claims. We report per-group ranges and the pre-specified directional readings. Wherever we call an effect consistent, the ranges of the two treatments do not overlap.
+
+\section{Results}
+Table~\ref{tab:main} summarises all 64 runs, and Figure~\ref{fig:goodput} shows every group.
+
+\begin{table*}[t]
+\centering
+\caption{Run-level results, mean [min--max] over four independent deployments per row. Offered load averages 507.8 \rps. ``Slots'' is configured replicas $\times$ pool. Sessions and active queries are 2 s samples of \texttt{pg\_stat\_activity}. Slot errors are PostgreSQL log lines per run.}
+\label{tab:main}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrr}
+\toprule
+Campaign & Treatment & Goodput (\rps) & Failures (\%) & p99 succ. (ms) & Peak pods & Peak sessions & Peak active & Slot errors\\
+\midrule
+A & HPA 2--20, pool 4 & 213.5 [207.0--219.2] & 0.05 [0.04--0.06] & 2924 [2868--3018] & 16--17 & 37 [35--39] & 4 [3--6] & 0\\
+A & Static 8, pool 4 & 507.0 [506.0--507.8] & 0 & 342 [319--364] & 8 & 32 & 4 [4--6] & 0\\
+A & Static 16, pool 4 & 507.8 [507.8--507.8] & 0 & 125 [115--133] & 16 & 64 & 7 [4--9] & 0\\
+A & Static 20, pool 4 & 507.8 [507.8--507.8] & 0 & 104 [98--110] & 20 & 80 & 6 [5--7] & 0\\
+\midrule
+B & Static 20, pool 4 (80 slots) & 507.8 [507.8--507.8] & 0 & 94 [81--114] & 20 & 80 & 5 [4--6] & 0\\
+B & Static 20, pool 6 (120) & 505.9 [504.5--506.5] & 0.38 [0.25--0.65] & 122 [110--140] & 20 & 97 & 7 [3--11] & 459 [301--797]\\
+B & Static 20, pool 10 (200) & 502.9 [501.7--504.2] & 0.97 [0.70--1.19] & 65 [42--127] & 20 & 97 & 6 [5--9] & 1186 [858--1459]\\
+B & Static 20, pool 10, PgBouncer & 507.8 [507.8--507.8] & 0 & 109 [88--147] & 20 & 20 & 6 [4--7] & 0\\
+\midrule
+C & HPA 2--20, reuse & 208.0 [202.5--212.3] & 0.04 [0.03--0.05] & 2871 [2796--2929] & 16 & 37 [34--40] & 4 [3--4] & 0\\
+C & HPA 2--20, no reuse & 507.7 [507.5--507.8] & 0 & 62 [42--114] & 19--20 & 78 [76--80] & 4 [3--5] & 0\\
+C & HPA 8--20, reuse & 507.6 [507.3--507.8] & 0 & 327 [303--346] & 16--18 & 40 [40--42] & 4 [3--5] & 0\\
+C & Static 8, no reuse & 507.8 [507.8--507.8] & 0 & 38 [34--41] & 8 & 32 & 4 [4--5] & 0\\
+\midrule
+D & HPA 2--20, reuse & 211.9 [208.6--220.2] & 0.04 [0.04--0.05] & 2933 [2845--3105] & 16--18 & 44 [35--62] & 5 [4--7] & 0\\
+D & HPA 2--20, no reuse & 505.8 [500.5--507.8] & 0.01 [0--0.06] & 178 [48--531] & 20 & 84 [79--97] & 4 [3--6] & 0 (31 in 1 run)\\
+D & HPA 8--20, reuse & 507.0 [506.1--507.6] & 0 & 344 [328--367] & 16--19 & 42 [40--43] & 4 [4--5] & 0\\
+D & Static 8, no reuse & 507.8 [507.8--507.8] & 0 & 40 [32--46] & 8 & 32 & 5 [4--6] & 0\\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig/goodput.pdf}
+\caption{SLO goodput for every run; one dot per deployment group. Blue: HPA; green: static replica count. The dashed line is the offered load.}
+\label{fig:goodput}
+\end{figure}
+
+\subsection{Campaign A: static capacity suffices}
+\label{sec:resA}
+All three static configurations served essentially the entire offered load within the SLO, with no failures (Table~\ref{tab:main}). The only effect of more pods was lower tail latency: p99 fell from 342 ms with 8 pods to 104 ms with 20. HPA served 213.5 \rps{} (42\%) with a p99 of 2.9 s, consistently in all four groups. Static 16 exceeded HPA by 132--145\% in every group, which meets the pre-specified ``lag-dominated'' reading ($\geq$20\% in $\geq$3 of 4). Goodput did not increase from 8 to 16 pods, so the replica-limited reading was not met. Database load was the same across treatments: at most 9 active queries and database CPU of 48--62\%.
+
+The window series contradicts a pure-lag explanation. HPA reached 16--17 ready pods by about 150--180 s, yet the share of good requests stayed at about 0.33 through the end of the hold (Figure~\ref{fig:ts}). A deployment with twice as many pods as the static-8 configuration served less than half as many requests within the SLO. Autoscaler lag alone therefore cannot explain the deficit.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig/timeseries.pdf}
+\caption{Campaign C, mean of four groups per 10 s window. Top: share of requests that are good. Bottom: ready pods from the Kubernetes monitor (aligned to the first sample, about 0--5 s before load). Vertical lines mark the ends of the two ramps and of the hold.}
+\label{fig:ts}
+\end{figure}
+
+\subsection{Campaign C: connection pinning}
+\label{sec:resC}
+Disabling client connection reuse changed HPA goodput from 208.0 to 507.7 \rps{} (ratio 2.39--2.51 across groups). The replica trajectory was almost the same (Figure~\ref{fig:ts}, bottom). Per-pod CPU, with pods identified by name, explains the difference (Figure~\ref{fig:podcpu}). We call the two pods present at the first monitor sample, before load began, the \emph{initial} pods. With connection reuse, during the load window and once 16 or more pods were ready, the initial pods ran at 885--924 millicores each, at their 1-CPU limit, and carried 59--65\% of application CPU. The median added pod used 15--61 millicores. In all twelve HPA-with-reuse deployments (Campaigns A, C and D), the two highest-CPU pods were exactly the two initial pods. Without reuse, the initial pods ran at 200--229 millicores, the same as the added pods, and carried 10--12\% of application CPU. The busy-period max/median CPU ratio was 1.05--1.14, against 5.4--11.9 with reuse. Both pre-specified conditions for ``pinning supported'' were met in all four groups. CPU is indirect evidence of where requests went. We did not record per-pod request counts or client-to-backend connection tables.
+
+The cost-of-no-reuse control reduces concern about connection-setup overhead: static 8 without reuse served 507.8 \rps{} with a p99 of 38 ms, compared with 342 ms with reuse (Campaign A). New TCP connections were cheap on this network, and reuse caused a mild imbalance even among 8 static pods. Raising the HPA floor to 8 pods with reuse enabled also recovered full goodput (507.3--507.8 \rps; $\geq$95\% of static 8 in all groups). With 8 pods at the start, the early connections were spread over enough capacity. This mitigation has a cost: 8 pods (2 vCPU of requests) are kept even when idle, against 2 for the default floor, and its p99 (303--346 ms) stayed higher than without reuse, which suggests residual imbalance.\footnote{The per-run max/median ratio for this treatment was 1.17--1.32 in three groups and 125 in one. In that group several newly started pods were nearly idle, so the median was close to zero. We report the value as computed.}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig/podcpu.pdf}
+\caption{Mean CPU per pod over time for the two initial pods (solid) and the pods added by HPA (dashed), with and without client connection reuse. Campaign C, mean of four groups; pods identified by name.}
+\label{fig:podcpu}
+\end{figure}
+
+\subsection{Campaign D: full client-observed latency}
+\label{sec:resD}
+k6's request duration excludes connection setup, so in Campaigns A--C the SLO check for the no-reuse treatments omitted part of the time the client waited. Campaign D repeated Campaign C and also recorded the wall-clock time around each request call, with millisecond resolution. Table~\ref{tab:full} compares the two definitions. Connection setup had a p99 of 3--14 ms without reuse and about 0.2 ms with reuse. Under the full-latency definition, goodput changed by at most 0.11 \rps{} for any run.\footnote{Full-latency goodput is occasionally 0.01--0.08 \rps{} \emph{higher} than k6 goodput because the wall-clock timer has 1 ms resolution, so requests just over 400 ms by k6's timing can round to 400 ms.} The HPA no-reuse to HPA reuse ratio of full-latency goodput was 2.31--2.43, and static 8 without reuse stayed within 0.1\% of the offered load. Both pre-specified conditions for ``finding robust to full latency'' were met in all four groups.
+
+Campaign D also replicated Campaign C under the original definition. HPA with reuse served 211.9 \rps; HPA without reuse served 500.5--507.8; the floor-of-8 treatment served 506.1--507.6. The busy-period max/median CPU ratio was 6.6--10.2 with reuse and 1.07--1.11 without it. The initial two pods were again the two busiest pods in every reuse run and carried 57--64\% of application CPU with reuse and 10--11\% without it. Two runs deviate. In group D3, HPA without reuse had a p99 of 531 ms and goodput of 500.5 \rps{}, with no failures; we have no explanation from the recorded signals. In group D4, the same treatment briefly reached the server's 97 usable sessions and logged 31 connection-slot errors (0.06\% of requests failed). That run directly followed a static-8 run, and sessions left by the terminating pods may have carried over. Neither changes any reading.
+
+\begin{table}[t]
+\centering
+\caption{Campaign D: goodput (\rps) and p99 latency of successful requests under k6 request duration and full client-observed time; mean [min--max] over four groups.}
+\label{tab:full}
+\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+Treatment & Goodput (k6) & Goodput (full) & p99 k6 (ms) & p99 full (ms)\\
+\midrule
+HPA, reuse & 211.9 [208.6--220.2] & 211.9 [208.7--220.3] & 2933 & 2947\\
+HPA, no reuse & 505.8 [500.5--507.8] & 505.8 [500.4--507.8] & 178 & 181\\
+HPA floor 8, reuse & 507.0 [506.1--507.6] & 507.0 [506.1--507.6] & 344 & 345\\
+Static 8, no reuse & 507.8 [507.8--507.8] & 507.7 [507.7--507.7] & 40 & 44\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Campaign B: the connection ceiling}
+\label{sec:resB}
+With 20 pods, 4 connections per pod (80 slots) stayed under the 97 usable PostgreSQL slots and produced no errors. With pools of 6 and 10, the sampled session count was pinned at 97, and PostgreSQL logged 301--797 and 858--1459 slot errors per run, respectively. User-visible failures were 0.25--0.65\% and 0.70--1.19\%, and goodput fell by 0.4\% and 1.0\%. The pre-specified ``cliff present'' reading required failures of at least 1\% in at least 3 of 4 groups for pool 10. Only 2 of 4 groups reached 1\% (0.98\% and 0.70\% in the others), so the reading was not met. We describe the effect as a small, consistent, ceiling-related failure rate, not a cliff. PgBouncer in transaction mode kept server sessions at 20 and removed all failures in all four groups, which meets that pre-specified reading.
+
+Two details matter for interpretation. First, the asyncpg pools have a minimum size of 0 and open connections lazily, so pods that cannot get a slot fail only the requests that need a new connection; this limits the damage. Second, even 200 configured slots never produced more than 11 simultaneously active queries. The database needed few connections, and most configured slots were idle.
+
+\section{Discussion}
+\paragraph{What limited goodput.} In this testbed, the ranking of effects on SLO goodput is clear. Client connection pinning after scale-out cost 58\% of goodput. Exceeding the connection ceiling cost about 1\%. Pool size and proxy choice below the ceiling cost under 1\% in Campaign B and about 7\% in our earlier exploratory campaigns. Autoscaler lag alone could not explain the observed deficit: HPA without reuse matched static capacity with a similar scale-out trajectory.
+
+\paragraph{Implications for autoscaling evaluations.} Many evaluations drive services with keep-alive load generators through a Kubernetes Service. Our results show that such a setup can turn a scale-out into a few overloaded pods. An evaluation can then credit or blame the autoscaler, the database, or a database-aware controller for what is really a load-balancing artefact. We suggest that evaluations report the client connection model, measure per-pod load, and include a static pre-scaled control and a no-reuse control.
+
+\paragraph{Implications for practice.} The same mechanism applies to production clients that hold persistent connections to a Service IP, such as HTTP client pools in upstream services, HTTP/2 and gRPC channels, and long-lived connections. Mitigations include a higher replica floor before predictable bursts, connection lifetime limits on the client or server (for example, periodic \texttt{Connection: close}), and request-level load balancing by a proxy, a service mesh, or a client-side balancer that tracks endpoints~\cite{polencic2024}. We did not test these, apart from the higher floor.
+
+\paragraph{Implications for database-aware control.} The case for database-aware admission (keeping $Np$ below what the database serves well) remains valid where the database is the bottleneck. In our workload it was not, and the connection ceiling was cheaply handled by a pooler. Our earlier screening of a distributed admission controller also found that a per-request controller round trip without a binding limit reduced goodput sharply (to about 88 \rps{} in an exploratory campaign), and that an adaptive design assigned zero permits to pods that still received traffic. These results suggest that admission control should be evaluated only after load balancing across replicas has been verified, and that any per-request coordination path carries a real cost.
+
+\section{Related Work}
+\label{sec:related}
+\paragraph{Soft resources and microservice resource management.} Sora adapts soft resources such as thread and connection pools in microservices according to latency sensitivity~\cite{sora2023}. FIRM~\cite{firm2020} and Autothrottle~\cite{autothrottle2024} manage CPU and other resources to meet SLOs. These systems assume that requests reach the replicas whose resources are being managed. Our results show a regime in which that assumption fails after scale-out.
+\paragraph{Overload and admission control.} Breakwater~\cite{breakwater2020} and TopFull~\cite{topfull2024} use credits or entry-point rate control to keep latency bounded under overload. Our database-aware budget belongs to this family. Our data suggest such mechanisms will mostly see the symptoms of pinning (a few saturated pods) unless they act per connection or per pod.
+\paragraph{Connection-level and request-level balancing.} Network load balancers such as Maglev distribute connections, not requests, and use connection tracking and consistent hashing to keep a connection on one backend~\cite{maglev2016}. Kubernetes Services behave the same way~\cite{k8sservice}. Practitioner sources describe the consequences for long-lived HTTP/1.1, HTTP/2 and gRPC connections after scale-out and recommend request-level balancing through proxies, service meshes or client-side balancers~\cite{polencic2024,redhat2022}.
+\paragraph{Autoscaling and its evaluation.} Herbst et al.\ define elasticity in terms of how closely supply follows demand~\cite{herbst2013}, and later work develops metrics and methods for benchmarking cloud elasticity and performance~\cite{herbst2018}. Nguyen et al.\ study HPA behaviour in Kubernetes, including the effect of readiness on traffic to new pods~\cite{nguyen2020}, and a recent survey reviews autoscaling approaches for microservices~\cite{xu2026}. Microservice benchmark suites such as DeathStarBench are widely used to evaluate resource managers~\cite{deathstarbench2019}. These works measure whether capacity follows demand. Our results add that, in the evaluated setup, provisioned capacity did not become usable capacity because of the client connection model, and that evaluations should check for this.
+\paragraph{Gap.} We are not aware of a controlled, replicated measurement of the effect of connection pinning on SLO goodput relative to database connection effects. Our literature search was targeted, not systematic, so we make no priority claim.
+
+\section{Threats to Validity}
+\label{sec:threats}
+\textbf{External.} One service (a single Python process per pod), one query mix, one database size, one burst profile, one load generator, and single-node K3s with NodePort ingress. A multi-process server, an ingress that balances per request, or a heavier query mix could change the ranking. In particular, a database-heavy workload could make the ceiling and pool size matter more. \textbf{Construct.} k6 VU connection behaviour stands in for production clients. The SLO in Campaigns A--C uses k6's request duration, which excludes connection setup; Campaign D measures full client-observed time (Section~\ref{sec:resD}). Per-pod CPU comes from \texttt{kubectl top}, whose resolution is coarse, and is indirect evidence of request distribution. \textbf{Internal.} Groups ran sequentially on fresh hosts with counterbalanced orders. Campaign C was designed after Campaign A revealed the anomaly, Campaign D after an external review, and Campaign B was rerun after a harness bug (Section~\ref{sec:integrity}). Every confirmatory reading in this paper comes from runs specified before they were executed. \textbf{Statistical.} Each treatment has $n=4$ groups, and no significance tests are reported. The main effects are large, with non-overlapping per-group ranges.
+
+\section{Research Integrity and Availability}
+\label{sec:integrity}
+All protocols, amendments, code, workflow definitions and compact per-run, per-window, per-monitor-sample and per-pod CSVs are in the project repository.\footnote{Repository URL and archival DOI to be added at public release.} Raw evidence archives are retained with SHA-256 hashes. We report every execution. (i) The first execution of Campaign A group A1 completed, but its summary step failed. Its run-level values (209.2, 507.4, 507.8, 507.8 \rps) were logged, and the group was repeated. (ii) The first execution of Campaign B stopped in every group at the first run that hit the connection ceiling, because of a log-capture bug. Six runs completed before the stop, and their results agree with the rerun (pool 10: 1.12--1.23\% failures; PgBouncer: 0 failures). Campaign B was rerun in full after the bug was fixed. (iii) One Campaign C group failed during K3s installation, before any treatment ran, and was rerun once. (iv) Campaign D was added after an external pre-submission review raised the latency-definition question; its protocol was committed before its first run. Dropped arrivals were at most 0.054\% in every run. The estimated compute cost of all Phase 1 deployments was about 8.40 USD.
+
+\paragraph{Use of AI tools.} An AI assistant (Anthropic Claude) helped write experiment code, analyse the data, and draft this manuscript under the author's direction. The author is responsible for all content, has reviewed the claims against the released data, and can reproduce every number from the released scripts.
+
+\section{Conclusion}
+In the evaluated database-backed Kubernetes service under a ramp-and-burst load, about 58\% of requests missed the SLO under the HPA. The evidence points to client keep-alive connections that stayed on the initial pods, not to autoscaler lag or database connections. Disabling reuse or raising the replica floor recovered all of it. Exceeding the database connection limit cost about 1\%, which PgBouncer removed. Before attributing autoscaling outcomes to the database, or designing database-aware control, evaluations should first verify that new replicas actually receive traffic.
+
+\small
+\begin{thebibliography}{99}
+\bibitem{sora2023} J.~Liu, Q.~Wang, S.~Zhang, L.~Hu, D.~Da Silva. Sora: A latency sensitive approach for microservice soft resource adaptation. In \emph{Proc. Middleware}, pp.~43--56, 2023. doi:10.1145/3590140.3592851.
+\bibitem{firm2020} H.~Qiu, S.~S.~Banerjee, S.~Jha, Z.~T.~Kalbarczyk, R.~K.~Iyer. FIRM: An intelligent fine-grained resource management framework for SLO-oriented microservices. In \emph{Proc. OSDI}, 2020.
+\bibitem{autothrottle2024} Z.~Wang, P.~Li, C.-J.~M.~Liang, F.~Wu, F.~Y.~Yan. Autothrottle: A practical bi-level approach to resource management for SLO-targeted microservices. In \emph{Proc. NSDI}, pp.~149--165, 2024.
+\bibitem{breakwater2020} I.~Cho, A.~Saeed, J.~Fried, S.~J.~Park, M.~Alizadeh, A.~Belay. Overload control for $\mu$s-scale RPCs with Breakwater. In \emph{Proc. OSDI}, 2020.
+\bibitem{topfull2024} J.~Park, J.~Park, Y.~Jung, H.~Lim, H.~Yeo, D.~Han. TopFull: An adaptive top-down overload control for SLO-oriented microservices. In \emph{Proc. ACM SIGCOMM}, 2024. doi:10.1145/3651890.3672253.
+\bibitem{polencic2024} D.~Polencic. Load balancing and scaling long-lived connections in Kubernetes. LearnKube, 2024. \url{https://learnkube.com/kubernetes-long-lived-connections}.
+\bibitem{redhat2022} Red Hat. Traffic not evenly distributed among pods when scaling deployment using HPA. Knowledge base article 6861721, 2022. \url{https://access.redhat.com/node/6861721}.
+\bibitem{k8shpa} Kubernetes documentation. Horizontal Pod Autoscaling. \url{https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/}.
+\bibitem{k8sservice} Kubernetes documentation. Virtual IPs and Service proxies. \url{https://kubernetes.io/docs/reference/networking/virtual-ips/}.
+\bibitem{k6options} Grafana k6 documentation. Options reference (\texttt{noConnectionReuse}). \url{https://grafana.com/docs/k6/latest/using-k6/k6-options/reference/}.
+\bibitem{k6arrival} Grafana k6 documentation. Ramping arrival rate executor. \url{https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/ramping-arrival-rate/}.
+\bibitem{maglev2016} D.~E.~Eisenbud, C.~Yi, C.~Contavalli, C.~Smith, R.~Kononov, E.~Mann-Hielscher, A.~Cilingiroglu, B.~Cheyney, W.~Shang, J.~D.~Hosein. Maglev: A fast and reliable software network load balancer. In \emph{Proc. NSDI}, pp.~523--535, 2016.
+\bibitem{herbst2013} N.~R.~Herbst, S.~Kounev, R.~Reussner. Elasticity in cloud computing: What it is, and what it is not. In \emph{Proc. ICAC}, pp.~23--27, 2013.
+\bibitem{herbst2018} N.~Herbst, A.~Bauer, S.~Kounev, G.~Oikonomou, E.~Van Eyk, G.~Kousiouris, A.~Evangelinou, R.~Krebs, T.~Brecht, C.~L.~Abad, A.~Iosup. Quantifying cloud performance and dependability: Taxonomy, metric design, and emerging challenges. \emph{ACM TOMPECS} 3(4):1--36, 2018. doi:10.1145/3236332.
+\bibitem{nguyen2020} T.-T.~Nguyen, Y.-J.~Yeom, T.~Kim, D.-H.~Park, S.~Kim. Horizontal pod autoscaling in Kubernetes for elastic container orchestration. \emph{Sensors} 20(16):4621, 2020. doi:10.3390/s20164621.
+\bibitem{xu2026} M.~Xu, J.~Liao, L.~Wen, H.~Wu, K.~Ye, R.~Buyya, C.~Xu. Auto-scaling approaches for microservice applications: A survey and taxonomy. arXiv:2507.17128, 2026.
+\bibitem{deathstarbench2019} Y.~Gan, Y.~Zhang, D.~Cheng, A.~Shetty, et al. An open-source benchmark suite for microservices and their hardware-software implications for cloud \& edge systems. In \emph{Proc. ASPLOS}, 2019.
+\bibitem{k6metrics} Grafana k6 documentation. Built-in metrics reference. \url{https://grafana.com/docs/k6/latest/using-k6/metrics/reference/}.
+\end{thebibliography}
+\end{document}

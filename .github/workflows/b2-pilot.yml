@@ -1,0 +1,78 @@
+name: B2 connection amplification pilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      peak_rps:
+        description: Peak offered requests per second
+        required: true
+        default: "800"
+      hold_ms:
+        description: Milliseconds each request holds a PostgreSQL connection
+        required: true
+        default: "100"
+      cpu_ms:
+        description: Approximate application CPU milliseconds per request
+        required: true
+        default: "2"
+
+permissions:
+  contents: read
+
+jobs:
+  b2-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: grafana/setup-k6-action@v1
+      - name: Install k3d
+        run: |
+          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+      - name: Create cluster
+        run: |
+          timeout 180s k3d cluster create b2-pilot --agents 1 --port "8080:80@loadbalancer" --wait
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+          kubectl -n kube-system rollout status deployment/traefik --timeout=180s
+      - name: Build and import image
+        run: |
+          docker build -t k8s-db-aware-autoscaling:latest .
+          k3d image import k8s-db-aware-autoscaling:latest -c b2-pilot
+      - name: Deploy
+        run: |
+          kubectl apply -f k8s/base.yaml
+          kubectl apply -f k8s/b2-pilot-service.yaml
+          kubectl -n db-aware-autoscaling rollout status statefulset/postgres --timeout=180s
+          kubectl -n db-aware-autoscaling rollout status deployment/app --timeout=180s
+          kubectl apply -f k8s/hpa-fixed-pool.yaml
+      - name: Run B2 pilot
+        env:
+          PEAK_RPS: ${{ inputs.peak_rps }}
+          HOLD_MS: ${{ inputs.hold_ms }}
+          CPU_MS: ${{ inputs.cpu_ms }}
+        run: |
+          python experiments/run_experiment.py b2-pilot \
+            --label b2-hpa-fixed-pool \
+            --base-url http://127.0.0.1:8080 \
+            --sample-interval 5 \
+            --env PEAK_RPS="$PEAK_RPS" \
+            --env MAX_VUS="1500" \
+            --env PREALLOCATED_VUS="300" \
+            --env TARGET_PATH="/work/db-hold?hold_ms=$HOLD_MS&cpu_ms=$CPU_MS"
+      - name: Analyze
+        if: always()
+        run: python experiments/analyze_b2_pilot.py || true
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2-pilot-evidence
+          path: |
+            results/raw/
+            results/analysis/
+          if-no-files-found: warn
+          retention-days: 30

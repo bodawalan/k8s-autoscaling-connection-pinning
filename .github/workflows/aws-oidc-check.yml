@@ -1,0 +1,57 @@
+name: AWS research OIDC authentication check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aws-oidc-check.yml"
+permissions:
+  contents: read
+  id-token: write
+env:
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+  RESEARCH_VPC_ID: ${{ vars.RESEARCH_VPC_ID }}
+  RESEARCH_SUBNET_ID: ${{ vars.RESEARCH_SUBNET_ID }}
+  RESEARCH_SECURITY_GROUP_ID: ${{ vars.RESEARCH_SECURITY_GROUP_ID }}
+  RESEARCH_AMI_ID: ${{ vars.RESEARCH_AMI_ID }}
+  RESEARCH_PROJECT_TAG: ${{ vars.RESEARCH_PROJECT_TAG }}
+  RESEARCH_INSTANCE_PROFILE: ${{ vars.RESEARCH_INSTANCE_PROFILE }}
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect non-secret OIDC claims
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, urllib.request, json, base64
+          url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=sts.amazonaws.com"
+          req = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+          with urllib.request.urlopen(req) as response:
+              token = json.load(response)["value"]
+          payload = token.split(".")[1]
+          claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+          print("OIDC_CLAIMS " + json.dumps({k: claims.get(k) for k in ("iss","aud","sub","ref","repository")}))
+          PY
+      - name: Assume research role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 900
+          role-session-name: Paper1IdentityCheck
+          retry-max-attempts: 2
+      - name: Verify caller identity only
+        shell: bash
+        run: |
+          set -euo pipefail
+          account=$(aws sts get-caller-identity --query Account --output text)
+          arn=$(aws sts get-caller-identity --query Arn --output text)
+          test "$account" = "${{ vars.AWS_ACCOUNT_ID }}"
+          case "$arn" in
+            "arn:aws:sts::${AWS_ACCOUNT_ID}:assumed-role/${AWS_ROLE_NAME}/"*) ;;
+            *) echo "Unexpected role"; exit 1 ;;
+          esac
+          echo "Verified research role. No infrastructure was created."

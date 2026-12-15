@@ -1,0 +1,219 @@
+name: Closing admission path and proxy diagnostic
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/closing-diagnostic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  block:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - replicate: 1
+            order: "b3b gate80 gate1000000 proxy"
+          - replicate: 2
+            order: "proxy gate1000000 gate80 b3b"
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]' pyyaml
+          pytest -q
+
+      - uses: grafana/setup-k6-action@v1
+
+      - name: Install k3d
+        run: curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+
+      - name: Create cluster robustly
+        run: |
+          set -euo pipefail
+          timeout 180s k3d cluster create closing-${{ matrix.replicate }} --agents 1 --port "8080:80@loadbalancer" --wait
+          for i in $(seq 1 60); do
+            kubectl -n kube-system get deployment/metrics-server >/dev/null 2>&1 && break
+            sleep 2
+          done
+          kubectl -n kube-system get deployment/metrics-server
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+          for i in $(seq 1 60); do
+            kubectl -n kube-system get deployment/traefik >/dev/null 2>&1 && break
+            sleep 2
+          done
+          kubectl -n kube-system get deployment/traefik
+          kubectl -n kube-system rollout status deployment/traefik --timeout=180s
+
+      - name: Build and deploy base
+        run: |
+          set -euo pipefail
+          docker build -t k8s-db-aware-autoscaling:latest .
+          k3d image import k8s-db-aware-autoscaling:latest -c closing-${{ matrix.replicate }}
+          kubectl apply -f k8s/base.yaml
+          kubectl apply -f k8s/b2-pilot-service.yaml
+          kubectl -n db-aware-autoscaling rollout status statefulset/postgres --timeout=180s
+          kubectl -n db-aware-autoscaling rollout status deployment/app --timeout=180s
+          kubectl -n db-aware-autoscaling exec -i statefulset/postgres -- psql -U postgres -d experiment -v ON_ERROR_STOP=1 < experiments/sql/calibration_schema.sql
+          mkdir -p results/closing-diagnostic/replicate-${{ matrix.replicate }}/raw
+          python - <<'PY'
+          import json, os, pathlib
+          order = os.environ["ORDER"].split()
+          p = pathlib.Path("results/closing-diagnostic") / f"replicate-{os.environ['REP']}" / "order.json"
+          p.write_text(json.dumps({"order": order}, indent=2))
+          PY
+        env:
+          ORDER: ${{ matrix.order }}
+          REP: ${{ matrix.replicate }}
+
+      - name: Run calibration block
+        run: |
+          set -euo pipefail
+          rep="${{ matrix.replicate }}"
+
+          ns=db-aware-autoscaling
+          reset_state() {
+            kubectl -n "$ns" delete hpa app-fixed-pool --ignore-not-found
+            kubectl -n "$ns" scale deployment/app --replicas=0
+            kubectl -n "$ns" rollout status deployment/app --timeout=180s
+            kubectl -n "$ns" delete deployment b5-controller pgbouncer --ignore-not-found
+            kubectl -n "$ns" delete service b5-controller pgbouncer --ignore-not-found
+            kubectl -n "$ns" set env deployment/app APP_DATABASE_URL-
+            kubectl -n "$ns" delete configmap app-config --ignore-not-found
+            kubectl -n "$ns" exec statefulset/postgres -- psql -U postgres -d experiment -v ON_ERROR_STOP=1 -c "TRUNCATE calibration_accounts;"
+            kubectl -n "$ns" exec -i statefulset/postgres -- psql -U postgres -d experiment -v ON_ERROR_STOP=1 < experiments/sql/calibration_schema.sql
+          }
+          run_treatment() {
+            treatment="$1"
+            reset_state
+            kubectl apply -f k8s/b3b-replica-safe.yaml
+            if [[ "$treatment" == gate* ]]; then
+              gate="${treatment#gate}"
+              kubectl apply -f k8s/b5-adaptive-v2.yaml
+              kubectl -n "$ns" set env deployment/b5-controller B5_GATE_MIN="$gate" B5_GATE_MAX="$gate" B5_INITIAL_GATE="$gate"
+              kubectl -n "$ns" rollout status deployment/b5-controller --timeout=180s
+            elif [ "$treatment" = proxy ]; then
+              python - <<'PY'
+          import yaml
+          from pathlib import Path
+          docs = list(yaml.safe_load_all(Path("k8s/pgbouncer-baseline.yaml").read_text()))
+          selected = [d for d in docs if d and d.get("metadata", {}).get("name") in ("pgbouncer", "pgbouncer-config")]
+          for d in selected:
+              if d["kind"] == "ConfigMap":
+                  d["data"]["pgbouncer.ini"] += "\nmax_prepared_statements = 100\n"
+          for d in selected:
+              if d["kind"] == "Deployment":
+                  c = d["spec"]["template"]["spec"]["containers"][0]
+                  c["command"] = ["/usr/bin/pgbouncer"]
+                  c["args"] = ["/etc/pgbouncer/pgbouncer.ini"]
+          assert len(selected) == 3
+          Path("/tmp/closing-proxy.yaml").write_text(yaml.safe_dump_all(selected))
+          PY
+              kubectl apply -f /tmp/closing-proxy.yaml
+              kubectl -n "$ns" rollout status deployment/pgbouncer --timeout=180s
+              kubectl -n "$ns" set env deployment/app APP_DATABASE_URL=postgresql://postgres:postgres@pgbouncer:5432/experiment
+            fi
+            kubectl -n "$ns" scale deployment/app --replicas=2
+            kubectl -n "$ns" rollout status deployment/app --timeout=180s
+            for i in $(seq 1 15); do
+              curl -fsS 'http://127.0.0.1:8080/work/calibration?key=1&write=false&cpu_ms=0' >/dev/null
+              curl -fsS 'http://127.0.0.1:8080/work/calibration?key=1&write=true&cpu_ms=0' >/dev/null
+            done
+            sleep 10
+            kubectl apply -f k8s/hpa-fixed-pool.yaml
+            python experiments/run_experiment.py baseline-pilot --label r${rep}-${treatment}-250 --output-root results/closing-diagnostic/replicate-${rep}/raw --base-url http://127.0.0.1:8080 --sample-interval 2 --env CPU_MS=4 --env START_RPS=80 --env MID_RPS=180 --env PEAK_RPS=250 --env PREALLOCATED_VUS=250 --env MAX_VUS=700
+            if [[ "$treatment" == gate* ]]; then
+              kubectl -n "$ns" logs deployment/b5-controller > results/closing-diagnostic/replicate-${rep}/${treatment}-controller.log
+            elif [ "$treatment" = proxy ]; then
+              kubectl -n "$ns" logs deployment/pgbouncer > results/closing-diagnostic/replicate-${rep}/proxy.log
+            fi
+          }
+
+          for treatment in ${{ matrix.order }}; do
+            run_treatment "$treatment"
+          done
+
+      - name: Capture diagnostics
+        if: always()
+        run: |
+          dest="results/closing-diagnostic/replicate-${{ matrix.replicate }}/diagnostics"
+          mkdir -p "$dest"
+          kubectl -n db-aware-autoscaling get pods -o wide > "$dest/pods.txt" 2>&1 || true
+          kubectl -n db-aware-autoscaling describe pods > "$dest/describe.txt" 2>&1 || true
+          kubectl -n db-aware-autoscaling logs deployment/pgbouncer > "$dest/proxy.log" 2>&1 || true
+          kubectl -n db-aware-autoscaling logs deployment/pgbouncer --previous > "$dest/proxy-previous.log" 2>&1 || true
+      - name: Upload block
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: closing-diagnostic-replicate-${{ matrix.replicate }}
+          path: results/closing-diagnostic/replicate-${{ matrix.replicate }}/
+          if-no-files-found: error
+          retention-days: 90
+
+  aggregate:
+    needs: block
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: closing-diagnostic-replicate-*
+          path: downloaded
+          merge-multiple: false
+      - name: Assemble and analyze
+        run: |
+          set -euo pipefail
+          mkdir -p results/closing-diagnostic
+          for rep in 1 2; do
+            cp -a "downloaded/closing-diagnostic-replicate-${rep}" "results/closing-diagnostic/replicate-${rep}"
+          done
+          python - <<'PY'
+          import json, pathlib
+          root = pathlib.Path("results/closing-diagnostic")
+          rows = []
+          for rep in (1, 2):
+              block = root / f"replicate-{rep}"
+              order = json.loads((block / "order.json").read_text())["order"]
+              for t in order:
+                  paths = list((block / "raw").glob(f"*-r{rep}-{t}-250-baseline-pilot"))
+                  assert len(paths) == 1, (rep, t)
+                  p = paths[0]
+                  m = json.loads((p / "k6-summary.json").read_text())["metrics"]
+                  def metric(name, key):
+                      return m.get(name, {}).get(key)
+                  it = metric("iterations", "count")
+                  drop = metric("dropped_iterations", "count") or 0
+                  row = dict(block=rep, treatment=t, goodput=metric("good_requests_total", "rate"), failure=metric("http_req_failed", "value"), p99=metric("http_req_duration{expected_response:true}", "p(99)"), dropped=drop/(it+drop) if it else None)
+                  if t.startswith("gate"):
+                      rec = [json.loads(s.split("B5_DECISION ",1)[1]) for s in (block/f"{t}-controller.log").read_text().splitlines() if "B5_DECISION " in s]
+                      assert rec and all(int(x["gate_limit"]) == int(t[4:]) for x in rec)
+                      row["max_active_gate"] = max(x["active_gate"] for x in rec)
+                      row["max_waiting"] = max(x["waiting"] for x in rec)
+                  rows.append(row)
+                  print(json.dumps(row))
+          (root / "summary.json").write_text(json.dumps(rows, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: closing-diagnostic-evidence
+          path: results/closing-diagnostic/
+          if-no-files-found: error
+          retention-days: 90

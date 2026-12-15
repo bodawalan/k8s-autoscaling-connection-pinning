@@ -1,0 +1,195 @@
+# PgBouncer comparison baseline.
+#
+# Apply after k8s/base.yaml. This runs a transaction-pooling proxy in front of
+# PostgreSQL and a separate copy of the application that connects through the
+# proxy. Keeping this deployment separate from `app` lets experiments compare
+# the direct asyncpg-pool baseline and PgBouncer without mutating either one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pgbouncer-config
+  namespace: db-aware-autoscaling
+data:
+  pgbouncer.ini: |
+    [databases]
+    experiment = host=postgres port=5432 dbname=experiment
+
+    [pgbouncer]
+    listen_addr = 0.0.0.0
+    listen_port = 6432
+    auth_type = plain
+    auth_file = /etc/pgbouncer/userlist.txt
+    pool_mode = transaction
+    max_client_conn = 200
+    default_pool_size = 20
+    min_pool_size = 0
+    reserve_pool_size = 5
+    server_idle_timeout = 60
+    ignore_startup_parameters = extra_float_digits
+  userlist.txt: |
+    "postgres" "postgres"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgbouncer
+  namespace: db-aware-autoscaling
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pgbouncer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pgbouncer
+    spec:
+      containers:
+        - name: pgbouncer
+          image: edoburu/pgbouncer:v1.24.1-p0
+          args: ["/etc/pgbouncer/pgbouncer.ini"]
+          ports:
+            - name: postgres
+              containerPort: 6432
+          readinessProbe:
+            tcpSocket:
+              port: postgres
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: postgres
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/pgbouncer
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: pgbouncer-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgbouncer
+  namespace: db-aware-autoscaling
+spec:
+  selector:
+    app.kubernetes.io/name: pgbouncer
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-pgbouncer-secrets
+  namespace: db-aware-autoscaling
+type: Opaque
+stringData:
+  DATABASE_URL: postgresql://postgres:postgres@pgbouncer:5432/experiment
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-pgbouncer
+  namespace: db-aware-autoscaling
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: db-aware-service-pgbouncer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db-aware-service-pgbouncer
+    spec:
+      containers:
+        - name: app
+          image: k8s-db-aware-autoscaling:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-pgbouncer-secrets
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-pgbouncer
+  namespace: db-aware-autoscaling
+spec:
+  selector:
+    app.kubernetes.io/name: db-aware-service-pgbouncer
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: app-pgbouncer
+  namespace: db-aware-autoscaling
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: app-pgbouncer
+  minReplicas: 2
+  maxReplicas: 20
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 60
+        - type: Pods
+          value: 4
+          periodSeconds: 60
+      selectPolicy: Max
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

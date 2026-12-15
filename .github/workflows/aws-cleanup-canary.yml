@@ -1,0 +1,55 @@
+name: AWS independent cleanup canary
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: paper1-aws-deployment
+  cancel-in-progress: false
+env:
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+  RESEARCH_VPC_ID: ${{ vars.RESEARCH_VPC_ID }}
+  RESEARCH_SUBNET_ID: ${{ vars.RESEARCH_SUBNET_ID }}
+  RESEARCH_SECURITY_GROUP_ID: ${{ vars.RESEARCH_SECURITY_GROUP_ID }}
+  RESEARCH_AMI_ID: ${{ vars.RESEARCH_AMI_ID }}
+  RESEARCH_PROJECT_TAG: ${{ vars.RESEARCH_PROJECT_TAG }}
+  RESEARCH_INSTANCE_PROFILE: ${{ vars.RESEARCH_INSTANCE_PROFILE }}
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 1800
+          role-session-name: Paper1CleanupCanary
+      - name: Test scheduled watchdog with temporary 60-second threshold
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = ${{ vars.AWS_ACCOUNT_ID }}
+          existing=$(aws ec2 describe-instances --filters Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} Name=instance-state-name,Values=pending,running,stopping,stopped --query 'length(Reservations[].Instances[])' --output text)
+          test "$existing" = 0
+          id=$(aws ec2 run-instances --client-token "paper1-canary-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --image-id ${{ vars.RESEARCH_AMI_ID }} --instance-type c6i.large --count 1 --iam-instance-profile Name=ResearchEC2InstanceRole --network-interfaces 'DeviceIndex=0,SubnetId=${{ vars.RESEARCH_SUBNET_ID }},Groups=${{ vars.RESEARCH_SECURITY_GROUP_ID }},AssociatePublicIpAddress=true,DeleteOnTermination=true' --metadata-options HttpTokens=required,HttpEndpoint=enabled --instance-initiated-shutdown-behavior terminate --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":30,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' --tag-specifications "ResourceType=instance,Tags=[{Key=Project,Value=${{ vars.RESEARCH_PROJECT_TAG }}},{Key=RunId,Value=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}},{Key=Name,Value=paper1-cleanup-canary}]" "ResourceType=volume,Tags=[{Key=Project,Value=${{ vars.RESEARCH_PROJECT_TAG }}}]" "ResourceType=network-interface,Tags=[{Key=Project,Value=${{ vars.RESEARCH_PROJECT_TAG }}}]" --user-data '#!/bin/bash
+          shutdown -h +15' --query 'Instances[0].InstanceId' --output text)
+          echo "CANARY_INSTANCE=$id"
+          for i in $(seq 1 48); do
+            state=$(aws ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].State.Name' --output text)
+            echo "CANARY_STATE=$state"
+            if [ "$state" = terminated ]; then echo "WATCHDOG_TERMINATION_OBSERVED"; exit 0; fi
+            sleep 10
+          done
+          echo "Watchdog did not terminate within eight minutes"; exit 1
+      - name: Fallback termination
+        if: always()
+        run: |
+          set -euo pipefail
+          ids=$(aws ec2 describe-instances --filters Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} Name=tag:RunId,Values="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" Name=vpc-id,Values=${{ vars.RESEARCH_VPC_ID }} Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[].Instances[].InstanceId' --output text)
+          if [ -n "$ids" ] && [ "$ids" != None ]; then
+            aws ec2 terminate-instances --instance-ids $ids
+            aws ec2 wait instance-terminated --instance-ids $ids
+          fi

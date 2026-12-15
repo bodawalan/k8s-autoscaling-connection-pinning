@@ -1,0 +1,130 @@
+name: PostgreSQL direct saturation calibration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  direct-db-saturation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install project and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+          pytest -q
+          python -m py_compile \
+            experiments/run_direct_db_saturation.py \
+            experiments/analyze_direct_db_saturation.py
+
+      - name: Install k3d
+        run: |
+          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+          k3d version
+
+      - name: Create isolated calibration cluster
+        run: |
+          timeout 180s k3d cluster create db-direct-pilot --agents 1 --wait
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+
+      - name: Build and import experiment image
+        run: |
+          docker build -t k8s-db-aware-autoscaling:latest .
+          k3d image import k8s-db-aware-autoscaling:latest -c db-direct-pilot
+
+      - name: Deploy and seed PostgreSQL
+        run: |
+          kubectl apply -f k8s/db-direct-postgres.yaml
+          kubectl -n db-aware-autoscaling rollout status statefulset/postgres --timeout=180s
+          kubectl -n db-aware-autoscaling exec -i statefulset/postgres -- \
+            psql -U postgres -d experiment -v ON_ERROR_STOP=1 \
+            < experiments/sql/calibration_schema.sql
+
+      - name: Run direct DB sweep
+        run: |
+          mkdir -p results/direct-db-saturation
+          kubectl apply -f k8s/db-direct-loadgen.yaml
+
+          (
+            echo "timestamp,pod,cpu,memory"
+            while true; do
+              phase=$(kubectl -n db-aware-autoscaling get pod db-direct-loadgen \
+                -o jsonpath='{.status.phase}' 2>/dev/null || echo Pending)
+              ts=$(date -u +"%Y-%m-%dT%H:%M:%S.%3NZ")
+              kubectl -n db-aware-autoscaling top pod postgres-0 db-direct-loadgen \
+                --no-headers 2>/dev/null | \
+                awk -v ts="$ts" '{print ts "," $1 "," $2 "," $3}'
+              if [ "$phase" = "Succeeded" ] || [ "$phase" = "Failed" ]; then
+                break
+              fi
+              sleep 1
+            done
+          ) > results/direct-db-saturation/resource-samples.csv &
+          sampler_pid=$!
+
+          phase=""
+          for i in {1..1200}; do
+            phase=$(kubectl -n db-aware-autoscaling get pod db-direct-loadgen \
+              -o jsonpath='{.status.phase}' 2>/dev/null || echo Pending)
+            if [ "$phase" = "Succeeded" ] || [ "$phase" = "Failed" ]; then
+              break
+            fi
+            sleep 1
+          done
+
+          wait "$sampler_pid" || true
+          kubectl -n db-aware-autoscaling logs db-direct-loadgen \
+            > results/direct-db-saturation/loadgen.log 2>&1 || true
+
+          if [ "$phase" != "Succeeded" ]; then
+            cat results/direct-db-saturation/loadgen.log
+            kubectl -n db-aware-autoscaling describe pod db-direct-loadgen
+            exit 1
+          fi
+
+          kubectl -n db-aware-autoscaling cp \
+            db-direct-loadgen:/results/direct-db-saturation.json \
+            results/direct-db-saturation/direct-db-saturation.json
+
+      - name: Analyze direct PostgreSQL knee
+        if: always()
+        run: |
+          if [ -f results/direct-db-saturation/direct-db-saturation.json ]; then
+            python experiments/analyze_direct_db_saturation.py
+          fi
+
+      - name: Capture diagnostics
+        if: always()
+        run: |
+          mkdir -p results/direct-db-saturation/diagnostics
+          kubectl -n db-aware-autoscaling get pods,svc -o wide \
+            > results/direct-db-saturation/diagnostics/final-kubernetes.txt 2>&1 || true
+          kubectl -n db-aware-autoscaling top pods \
+            > results/direct-db-saturation/diagnostics/final-top.txt 2>&1 || true
+          kubectl -n db-aware-autoscaling logs statefulset/postgres \
+            > results/direct-db-saturation/diagnostics/postgres.log 2>&1 || true
+          kubectl -n db-aware-autoscaling exec statefulset/postgres -- \
+            psql -U postgres -d experiment -At -c \
+            "SELECT wait_event_type, wait_event, count(*) FROM pg_stat_activity GROUP BY 1,2 ORDER BY 3 DESC;" \
+            > results/direct-db-saturation/diagnostics/final-waits.txt 2>&1 || true
+
+      - name: Upload direct DB evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-db-saturation-evidence
+          path: results/direct-db-saturation/
+          if-no-files-found: warn
+          retention-days: 30

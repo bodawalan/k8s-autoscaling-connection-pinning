@@ -1,0 +1,45 @@
+name: AWS research provisioning preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aws-provisioning-preflight.yml"
+permissions:
+  contents: read
+  id-token: write
+env:
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+  RESEARCH_VPC_ID: ${{ vars.RESEARCH_VPC_ID }}
+  RESEARCH_SUBNET_ID: ${{ vars.RESEARCH_SUBNET_ID }}
+  RESEARCH_SECURITY_GROUP_ID: ${{ vars.RESEARCH_SECURITY_GROUP_ID }}
+  RESEARCH_AMI_ID: ${{ vars.RESEARCH_AMI_ID }}
+  RESEARCH_PROJECT_TAG: ${{ vars.RESEARCH_PROJECT_TAG }}
+  RESEARCH_INSTANCE_PROFILE: ${{ vars.RESEARCH_INSTANCE_PROFILE }}
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 900
+          role-session-name: Paper1Preflight
+      - name: Verify instance role and profile
+        run: |
+          set -euo pipefail
+          aws iam get-role --role-name ResearchEC2InstanceRole --query 'Role.{ARN:Arn,Trust:AssumeRolePolicyDocument}' --output json
+          aws iam list-instance-profiles-for-role --role-name ResearchEC2InstanceRole --query 'InstanceProfiles[].{Name:InstanceProfileName,ARN:Arn}' --output json
+          aws iam list-attached-role-policies --role-name ResearchEC2InstanceRole --output json
+      - name: Verify research routes and offerings
+        if: always()
+        run: |
+          set -euo pipefail
+          aws ec2 describe-route-tables --filters Name=vpc-id,Values=${{ vars.RESEARCH_VPC_ID }} --query 'RouteTables[].{Id:RouteTableId,Associations:Associations,Routes:Routes}' --output json
+          aws ec2 describe-internet-gateways --filters Name=attachment.vpc-id,Values=${{ vars.RESEARCH_VPC_ID }} --output json
+          aws ec2 describe-instance-type-offerings --location-type availability-zone --filters Name=location,Values=us-east-1a Name=instance-type,Values=c6i.xlarge,c6i.2xlarge,c6i.large,m6i.large --output json
+          aws ec2 describe-images --owners 099720109477 --filters 'Name=name,Values=ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*' Name=state,Values=available Name=architecture,Values=x86_64 --query 'reverse(sort_by(Images,&CreationDate))[:1].{Id:ImageId,Name:Name,Created:CreationDate}' --output json
+          echo "Read-only preflight complete; no instances launched."

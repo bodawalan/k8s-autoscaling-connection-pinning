@@ -1,0 +1,63 @@
+name: AWS comparative research pilot
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/aws-comparison-pilot.yml"]
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: paper1-aws-deployment
+  cancel-in-progress: false
+env:
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+  RESEARCH_VPC_ID: ${{ vars.RESEARCH_VPC_ID }}
+  RESEARCH_SUBNET_ID: ${{ vars.RESEARCH_SUBNET_ID }}
+  RESEARCH_SECURITY_GROUP_ID: ${{ vars.RESEARCH_SECURITY_GROUP_ID }}
+  RESEARCH_AMI_ID: ${{ vars.RESEARCH_AMI_ID }}
+  RESEARCH_PROJECT_TAG: ${{ vars.RESEARCH_PROJECT_TAG }}
+  RESEARCH_INSTANCE_PROFILE: ${{ vars.RESEARCH_INSTANCE_PROFILE }}
+jobs:
+  compare:
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        block: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPARISON_BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 3600
+          role-session-name: Paper1Comparison
+      - name: Run comparison block
+        run: |
+          python -m pip install boto3 pyyaml
+          python -m py_compile experiments/aws_compare_treatments.py
+          timeout 35m python experiments/aws_compare_treatments.py
+      - name: Verify cleanup
+        if: always()
+        run: |
+          set -euo pipefail
+          ids=$(aws ec2 describe-instances --filters Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} Name=tag:RunId,Values="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" Name=vpc-id,Values=${{ vars.RESEARCH_VPC_ID }} Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[].Instances[].InstanceId' --output text)
+          if [ -n "$ids" ] && [ "$ids" != None ]; then
+            aws ec2 terminate-instances --instance-ids $ids
+            aws ec2 wait instance-terminated --instance-ids $ids
+          fi
+          aws ec2 describe-volumes --filters Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} --query 'Volumes[].{ID:VolumeId,State:State}' --output json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aws-comparison-${{ github.run_id }}-block-${{ matrix.block }}
+          path: aws-validation-evidence/
+          retention-days: 90

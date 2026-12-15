@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: db-aware-autoscaling
+  labels:
+    experiment.db-aware-autoscaling/baseline: b3b-replica-safe
+data:
+  APP_SERVICE_NAME: db-aware-service
+  APP_ENVIRONMENT: pilot
+  APP_DATABASE_POOL_MIN_SIZE: "0"
+  APP_DATABASE_POOL_MAX_SIZE: "4"
+  APP_DATABASE_COMMAND_TIMEOUT_SECONDS: "5"
+  APP_DATABASE_STARTUP_RETRY_SECONDS: "60"
+  APP_DATABASE_STARTUP_RETRY_INTERVAL_SECONDS: "1"

@@ -1,0 +1,125 @@
+name: PostgreSQL direct knee refinement
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/db-direct-refinement.yml"
+      - "experiments/run_direct_db_saturation.py"
+      - "experiments/analyze_direct_db_refinement.py"
+      - "experiments/sql/calibration_schema.sql"
+      - "k8s/db-direct-postgres.yaml"
+      - "k8s/db-direct-refinement-loadgen.yaml"
+      - "Dockerfile"
+      - "pyproject.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refine-db-knee:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install project and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+          pytest -q
+          python -m py_compile             experiments/run_direct_db_saturation.py             experiments/analyze_direct_db_refinement.py
+
+      - name: Install k3d
+        run: |
+          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+
+      - name: Create cluster
+        run: |
+          timeout 180s k3d cluster create db-refine-pilot --agents 1 --wait
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+
+      - name: Build and import image
+        run: |
+          docker build -t k8s-db-aware-autoscaling:latest .
+          k3d image import k8s-db-aware-autoscaling:latest -c db-refine-pilot
+
+      - name: Deploy and seed PostgreSQL
+        run: |
+          kubectl apply -f k8s/db-direct-postgres.yaml
+          kubectl -n db-aware-autoscaling rollout status statefulset/postgres --timeout=180s
+          kubectl -n db-aware-autoscaling exec -i statefulset/postgres --             psql -U postgres -d experiment -v ON_ERROR_STOP=1             < experiments/sql/calibration_schema.sql
+
+      - name: Run counterbalanced refinement
+        run: |
+          mkdir -p results/direct-db-refinement
+          kubectl apply -f k8s/db-direct-refinement-loadgen.yaml
+
+          (
+            echo "timestamp,pod,cpu,memory"
+            while true; do
+              ts=$(date -u +"%Y-%m-%dT%H:%M:%S.%3NZ")
+              kubectl -n db-aware-autoscaling top pods --no-headers 2>/dev/null |                 grep -E '^(postgres-0|db-direct-loadgen)[[:space:]]' |                 awk -v ts="$ts" '{print ts "," $1 "," $2 "," $3}' || true
+              if kubectl -n db-aware-autoscaling exec db-direct-loadgen --                 test -f /results/done >/dev/null 2>&1; then
+                break
+              fi
+              sleep 1
+            done
+          ) > results/direct-db-refinement/resource-samples.csv &
+          sampler_pid=$!
+
+          done_flag=0
+          for i in {1..1200}; do
+            if kubectl -n db-aware-autoscaling exec db-direct-loadgen --               test -f /results/done >/dev/null 2>&1; then
+              done_flag=1
+              break
+            fi
+            sleep 1
+          done
+
+          wait "$sampler_pid" || true
+          kubectl -n db-aware-autoscaling logs db-direct-loadgen             > results/direct-db-refinement/loadgen.log 2>&1 || true
+
+          if [ "$done_flag" != "1" ]; then
+            cat results/direct-db-refinement/loadgen.log
+            exit 1
+          fi
+
+          rc=$(kubectl -n db-aware-autoscaling exec db-direct-loadgen --             cat /results/exit-code)
+          kubectl -n db-aware-autoscaling cp             db-direct-loadgen:/results/direct-db-refinement.json             results/direct-db-refinement/direct-db-refinement.json
+
+          if [ "$rc" != "0" ]; then
+            cat results/direct-db-refinement/loadgen.log
+            exit "$rc"
+          fi
+
+          kubectl -n db-aware-autoscaling delete pod db-direct-loadgen --wait=false
+
+      - name: Analyze replicated knee
+        run: |
+          python experiments/analyze_direct_db_refinement.py
+
+      - name: Capture diagnostics
+        if: always()
+        run: |
+          mkdir -p results/direct-db-refinement/diagnostics
+          kubectl -n db-aware-autoscaling top pods             > results/direct-db-refinement/diagnostics/final-top.txt 2>&1 || true
+          kubectl -n db-aware-autoscaling logs statefulset/postgres             > results/direct-db-refinement/diagnostics/postgres.log 2>&1 || true
+          kubectl -n db-aware-autoscaling get events --sort-by=.lastTimestamp             > results/direct-db-refinement/diagnostics/events.txt 2>&1 || true
+
+      - name: Upload refinement evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-db-refinement-evidence
+          path: results/direct-db-refinement/
+          if-no-files-found: warn
+          retention-days: 30

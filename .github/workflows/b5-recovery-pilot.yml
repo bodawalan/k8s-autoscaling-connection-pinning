@@ -1,0 +1,96 @@
+name: B5 recovery behavior pilot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/b5-recovery-pilot.yml"
+      - "workloads/k6/b5-recovery-pilot.js"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recovery-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+          pytest -q
+      - uses: grafana/setup-k6-action@v1
+      - name: Install k3d
+        run: curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+      - name: Create cluster
+        run: |
+          timeout 180s k3d cluster create b5-recovery --agents 1 --port "8080:80@loadbalancer" --wait
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+          kubectl -n kube-system rollout status deployment/traefik --timeout=180s
+      - name: Build and deploy B5
+        run: |
+          docker build -t k8s-db-aware-autoscaling:latest .
+          k3d image import k8s-db-aware-autoscaling:latest -c b5-recovery
+          kubectl apply -f k8s/base.yaml
+          kubectl apply -f k8s/b2-pilot-service.yaml
+          kubectl -n db-aware-autoscaling rollout status statefulset/postgres --timeout=180s
+          kubectl -n db-aware-autoscaling rollout status deployment/app --timeout=180s
+          kubectl -n db-aware-autoscaling exec -i statefulset/postgres -- psql -U postgres -d experiment -v ON_ERROR_STOP=1 < experiments/sql/calibration_schema.sql
+          kubectl apply -f k8s/b5-adaptive.yaml
+          kubectl -n db-aware-autoscaling rollout status deployment/b5-controller --timeout=180s
+          kubectl -n db-aware-autoscaling rollout restart deployment/app
+          kubectl -n db-aware-autoscaling rollout status deployment/app --timeout=180s
+          kubectl -n db-aware-autoscaling scale deployment/app --replicas=2
+          sleep 10
+          kubectl apply -f k8s/hpa-fixed-pool.yaml
+          curl -fsS http://127.0.0.1:8080/health/db
+      - name: Run high-to-low recovery probe
+        run: |
+          mkdir -p results/b5-recovery
+          k6 run --summary-export results/b5-recovery/k6-summary.json \
+            -e BASE_URL=http://127.0.0.1:8080 \
+            -e CPU_MS=4 -e START_RPS=80 -e PEAK_RPS=250 -e RECOVERY_RPS=20 \
+            -e PREALLOCATED_VUS=250 -e MAX_VUS=700 \
+            workloads/k6/b5-recovery-pilot.js | tee results/b5-recovery/k6.log
+      - name: Capture controller evidence
+        if: always()
+        run: |
+          mkdir -p results/b5-recovery
+          kubectl -n db-aware-autoscaling logs deployment/b5-controller > results/b5-recovery/controller.log 2>&1 || true
+          curl -fsS http://127.0.0.1:8080/health/db > results/b5-recovery/final-health.json || true
+          kubectl -n db-aware-autoscaling get deploy,pods,hpa -o wide > results/b5-recovery/kubernetes.txt 2>&1 || true
+          kubectl -n db-aware-autoscaling get events --sort-by=.lastTimestamp > results/b5-recovery/events.txt 2>&1 || true
+      - name: Verify recovery behavior
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          p=pathlib.Path('results/b5-recovery/controller.log')
+          ds=[]
+          for line in p.read_text(errors='replace').splitlines() if p.exists() else []:
+              if 'B5_DECISION ' in line:
+                  try: ds.append(json.loads(line.split('B5_DECISION ',1)[1]))
+                  except json.JSONDecodeError: pass
+          changes=[d for d in ds if d.get('before') != d.get('gate_limit')]
+          dec=[d for d in changes if d['gate_limit'] < d['before']]
+          inc=[d for d in changes if d['gate_limit'] > d['before']]
+          low=[d for d in inc if 'database low' in d.get('reason','')]
+          med=[d for d in inc if 'database medium' in d.get('reason','')]
+          spacing=min((b['timestamp']-a['timestamp'] for a,b in zip(dec,dec[1:])), default=None)
+          out={'decision_count':len(ds),'changes':changes,'decreases':len(dec),'increases':len(inc),'low_increases':len(low),'medium_increases':len(med),'min_decrease_spacing_seconds':spacing,'min_gate':min((d['gate_limit'] for d in ds),default=None),'max_gate':max((d['gate_limit'] for d in ds),default=None)}
+          pathlib.Path('results/b5-recovery/recovery-analysis.json').write_text(json.dumps(out,indent=2))
+          print(json.dumps(out,indent=2))
+          PY
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b5-recovery-evidence
+          path: results/b5-recovery/
+          retention-days: 30

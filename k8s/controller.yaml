@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-aware-controller-config
+  namespace: db-aware-autoscaling
+data:
+  database-max-connections: "100"
+  reserved-connections: "20"
+  physical-budget-cap: "80"
+  useful-concurrency-cap: "2"
+  max-replicas: "20"
+  offline-tuned-pool-size: "10"
+  replica-safe-pool-size: "4"
+  min-pool-size: "1"
+  max-pool-size: "20"
+---
+# Framework manifest only. The adaptive integration layer is added after
+# B3/B3b behavior is validated independently.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-aware-budget-preview
+  namespace: db-aware-autoscaling
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: controller
+          image: k8s-db-aware-autoscaling:latest
+          command: ["python", "-m", "controller.main"]
+          args:
+            - "--replicas=2"
+            - "--database-max-connections=100"
+            - "--reserved-connections=20"
+            - "--useful-concurrency-cap=2"
+            - "--max-replicas=20"
+            - "--offline-tuned-pool-size=10"
+            - "--min-pool-size=1"
+            - "--max-pool-size=20"

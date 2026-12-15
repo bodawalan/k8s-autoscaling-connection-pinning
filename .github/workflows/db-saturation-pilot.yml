@@ -1,0 +1,15 @@
+name: PostgreSQL saturation calibration pilot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  note:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "The HTTP-stack saturation pilot is retained for manual confirmation only."
+          echo "Use the PostgreSQL direct saturation workflow for DB C_sat calibration."

@@ -1,0 +1,99 @@
+name: AWS B5 v3 timeout diagnostic
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/aws-b5-v3-timeout.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: paper1-aws-deployment
+  cancel-in-progress: false
+env:
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+  RESEARCH_VPC_ID: ${{ vars.RESEARCH_VPC_ID }}
+  RESEARCH_SUBNET_ID: ${{ vars.RESEARCH_SUBNET_ID }}
+  RESEARCH_SECURITY_GROUP_ID: ${{ vars.RESEARCH_SECURITY_GROUP_ID }}
+  RESEARCH_AMI_ID: ${{ vars.RESEARCH_AMI_ID }}
+  RESEARCH_PROJECT_TAG: ${{ vars.RESEARCH_PROJECT_TAG }}
+  RESEARCH_INSTANCE_PROFILE: ${{ vars.RESEARCH_INSTANCE_PROFILE }}
+jobs:
+  preflight:
+    if: >-
+      github.run_attempt == 1 && github.event.head_commit.message == 'ci: launch bounded B5 v3 timeout diagnostic'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Verify exact no-AWS validation run passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/49126236098" > /tmp/validation.json
+          python -c 'import json; x=json.load(open("/tmp/validation.json")); assert x["head_sha"]=="be6db5760772b9b87d67ce562aec5ff43e9c5f3b" and x["status"]=="completed" and x["conclusion"]=="success" and x["name"]=="B5 v3 local validation"'
+          echo "Validated exact diagnostic source; four short subblocks, no automatic retries; diagnostic allocation USD 5."
+  compare:
+    needs: preflight
+    if: github.run_attempt == 1
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        block: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      COMPARISON_BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'be6db5760772b9b87d67ce562aec5ff43e9c5f3b'
+          persist-credentials: false
+      - name: Verify source and compile before credentials
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "be6db5760772b9b87d67ce562aec5ff43e9c5f3b"
+          python -m pip install boto3 pyyaml
+          python -m py_compile experiments/aws_b5_v3_timeout.py experiments/aws_validate_environment.py experiments/aws_calibrate_database.py
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 3600
+          role-session-name: Paper1V3Timeout
+      - name: Confirm no active research instances or leftover volumes
+        run: |
+          set -euo pipefail
+          aws ec2 describe-instances --filters Name=vpc-id,Values=${{ vars.RESEARCH_VPC_ID }} Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down --query 'Reservations[].Instances[].{ID:InstanceId,State:State.Name}' --output json > /tmp/active-research.json
+          aws ec2 describe-volumes --filters Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} --query 'Volumes[].{ID:VolumeId,State:State}' --output json > /tmp/research-volumes.json
+          python -c 'import json; assert not json.load(open("/tmp/active-research.json")), "Previous instances remain"; assert not json.load(open("/tmp/research-volumes.json")), "Previous volumes remain"'
+      - name: Run bounded exploratory block
+        run: timeout 35m python experiments/aws_b5_v3_timeout.py
+      - name: Verify cleanup
+        if: always()
+        run: |
+          set -euo pipefail
+          PYTHONPATH=experiments python - <<'PY'
+          import json
+          from aws_validate_environment import OUT, LAUNCHED_IDS, cleanup_research
+          p = OUT / "launched-instance-ids.json"
+          if p.exists():
+              LAUNCHED_IDS.update(json.loads(p.read_text()))
+          cleanup_research()
+          PY
+          aws ec2 describe-volumes --filters Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} --query 'Volumes[].{ID:VolumeId,State:State}' --output json > /tmp/research-volumes.json
+          cat /tmp/research-volumes.json
+          python -c 'import json; assert not json.load(open("/tmp/research-volumes.json")), "Research volumes remain"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aws-b5-v3-timeout-${{ github.run_id }}-block-${{ matrix.block }}
+          path: aws-validation-evidence/
+          retention-days: 90

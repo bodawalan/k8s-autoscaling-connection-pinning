@@ -1,0 +1,54 @@
+name: B5 safe-mode pilot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/controller/safe_mode.py"
+      - "tests/test_safe_mode.py"
+      - ".github/workflows/b5-safe-mode-pilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  safe-mode-pilot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+          pytest -q tests/test_safe_mode.py
+      - name: Produce failure-path evidence
+        run: |
+          mkdir -p results/b5-safe-mode
+          python - <<'PY' | tee results/b5-safe-mode/safe-mode-evidence.txt
+          from controller.safe_mode import SafeModeConfig, SafeModeState, step_safe_mode
+          cfg = SafeModeConfig()
+          state = SafeModeState()
+          events = [
+              (0, False, True, 24, False, "heartbeat lost"),
+              (5, True, True, 24, False, "heartbeat recovered interval 1"),
+              (10, True, True, 24, False, "heartbeat recovered interval 2"),
+          ]
+          for now, heartbeat, acked, total, high, label in events:
+              d = step_safe_mode(state, cfg, now=now, heartbeat_ok=heartbeat, all_ready_acked=acked, acknowledged_total=total, db_high=high)
+              state = d.state
+              print(label, "active=", state.active, "clear=", state.clear_streak, "pool_target=", d.pool_target, "recycle=", d.recycle, "reason=", d.reason)
+          state = SafeModeState(active=True, entered_at=0, missing_ack_since=0)
+          for now in (89.9, 90.0):
+              d = step_safe_mode(state, cfg, now=now, heartbeat_ok=True, all_ready_acked=False, acknowledged_total=20, db_high=False)
+              state = d.state
+              print("missing_ack", now, "recycle=", d.recycle, "pool_target=", d.pool_target)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b5-safe-mode-evidence
+          path: results/b5-safe-mode/
+          retention-days: 30

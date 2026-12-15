@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: b5-controller
+  namespace: db-aware-autoscaling
+  labels:
+    experiment.db-aware-autoscaling/baseline: b5-adaptive
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: b5-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: b5-controller
+    spec:
+      containers:
+        - name: controller
+          image: k8s-db-aware-autoscaling:latest
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "controller.service:app", "--host", "0.0.0.0", "--port", "9000"]
+          ports:
+            - name: http
+              containerPort: 9000
+          env:
+            - {name: B5_DATABASE_URL, value: "postgresql://postgres:postgres@postgres:5432/experiment"}
+            - {name: B5_PHYSICAL_BUDGET_CAP, value: "80"}
+            - {name: B5_USEFUL_CONCURRENCY, value: "2"}
+            - {name: B5_QUERY_BASELINE_P95_MS, value: "3.66"}
+            - {name: B5_GATE_MIN, value: "1"}
+            - {name: B5_GATE_MAX, value: "8"}
+            - {name: B5_INITIAL_GATE, value: "8"}
+            - {name: B5_ADDITIVE_STEP, value: "2"}
+            - {name: B5_DECREASE_FACTOR, value: "0.75"}
+            - {name: B5_CONTROL_INTERVAL_SECONDS, value: "5"}
+            - {name: B5_DECREASE_HOLDOFF_SECONDS, value: "30"}
+            - {name: B5_INCREASE_COOLDOWN_SECONDS, value: "45"}
+            - {name: B5_DB_HIGH_PERSISTENCE, value: "2"}
+            - {name: B5_QUEUE_PERSISTENCE, value: "2"}
+            - {name: B5_ADMISSION_WAIT_UP_MS, value: "20"}
+            - {name: B5_SLO_MS, value: "400"}
+            - {name: B5_LEASE_TIMEOUT_SECONDS, value: "10"}
+            - {name: B5_ADMISSION_TIMEOUT_SECONDS, value: "0.4"}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: b5-controller
+  namespace: db-aware-autoscaling
+spec:
+  selector: {app.kubernetes.io/name: b5-controller}
+  ports:
+    - {name: http, port: 9000, targetPort: http}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: db-aware-autoscaling
+  labels:
+    experiment.db-aware-autoscaling/baseline: b5-adaptive
+data:
+  APP_SERVICE_NAME: db-aware-service
+  APP_ENVIRONMENT: pilot
+  APP_DATABASE_POOL_MIN_SIZE: "0"
+  APP_DATABASE_POOL_MAX_SIZE: "4"
+  APP_DATABASE_COMMAND_TIMEOUT_SECONDS: "5"
+  APP_DATABASE_STARTUP_RETRY_SECONDS: "60"
+  APP_DATABASE_STARTUP_RETRY_INTERVAL_SECONDS: "1"
+  APP_ADMISSION_CONTROLLER_URL: http://b5-controller:9000
+  APP_ADMISSION_REQUEST_TIMEOUT_SECONDS: "2"

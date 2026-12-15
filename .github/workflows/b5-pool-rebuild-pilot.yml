@@ -1,0 +1,87 @@
+name: B5 physical pool rebuild pilot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/b5-pool-rebuild-pilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pool-rebuild-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+          pytest -q
+          python -m py_compile experiments/measure_pool_rebuild.py
+      - name: Install k3d
+        run: curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+      - name: Create cluster and PostgreSQL
+        run: |
+          timeout 180s k3d cluster create b5-pool-rebuild --agents 1 --wait
+          kubectl apply -f k8s/base.yaml
+          kubectl -n db-aware-autoscaling rollout status statefulset/postgres --timeout=180s
+      - name: Measure repeated shrink and growth rebuild stalls
+        run: |
+          mkdir -p results/b5-pool-rebuild
+          kubectl -n db-aware-autoscaling port-forward service/postgres 5432:5432 > results/b5-pool-rebuild/port-forward.log 2>&1 &
+          PF_PID=$!
+          trap 'kill $PF_PID || true' EXIT
+          ready=0
+          for i in $(seq 1 30); do
+            if python - <<'PY'
+          import socket
+          s=socket.socket(); s.settimeout(.2)
+          try: s.connect(('127.0.0.1',5432))
+          except OSError: raise SystemExit(1)
+          finally: s.close()
+          PY
+            then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          for n in 1 2 3 4 5; do
+            python experiments/measure_pool_rebuild.py \
+              --dsn postgresql://postgres:postgres@127.0.0.1:5432/experiment \
+              --hold-ms 200 \
+              --output results/b5-pool-rebuild/measurement-$n.json
+          done
+          python - <<'PY'
+          import json, pathlib, statistics
+          rows=[]
+          for p in sorted(pathlib.Path('results/b5-pool-rebuild').glob('measurement-*.json')):
+              rows.append(json.loads(p.read_text()))
+          out={
+            'replicates': len(rows),
+            'shrink_rebuild_ack_ms': [r['shrink']['rebuild_ack_ms'] for r in rows],
+            'growth_rebuild_ack_ms': [r['growth']['rebuild_ack_ms'] for r in rows],
+          }
+          out['shrink_median_ms']=statistics.median(out['shrink_rebuild_ack_ms'])
+          out['growth_median_ms']=statistics.median(out['growth_rebuild_ack_ms'])
+          out['guardrail']='Mechanism characterization only; not comparative performance evidence.'
+          pathlib.Path('results/b5-pool-rebuild/summary.json').write_text(json.dumps(out,indent=2))
+          print(json.dumps(out,indent=2))
+          PY
+      - name: Capture diagnostics
+        if: always()
+        run: |
+          kubectl -n db-aware-autoscaling get pods -o wide > results/b5-pool-rebuild/kubernetes.txt 2>&1 || true
+          kubectl -n db-aware-autoscaling logs statefulset/postgres > results/b5-pool-rebuild/postgres.log 2>&1 || true
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b5-pool-rebuild-evidence
+          path: results/b5-pool-rebuild/
+          retention-days: 30

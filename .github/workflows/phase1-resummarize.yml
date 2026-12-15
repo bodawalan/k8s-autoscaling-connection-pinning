@@ -1,0 +1,34 @@
+name: Phase 1 resummarize
+on:
+  workflow_dispatch:
+    inputs:
+      run_ids:
+        description: "Space-separated workflow run IDs whose phase1-* artifacts to re-summarize"
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  resummarize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download, summarize and publish (no cloud resources are used)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_IDS: ${{ inputs.run_ids }}
+        run: |
+          set -euo pipefail
+          for run in $RUN_IDS; do
+            mkdir -p "dl/$run"
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -p 'phase1-*' -D "dl/$run"
+            for d in dl/$run/phase1-*; do
+              g="${d##*-}"
+              python experiments/phase1_summarize.py "$d" "sum/$run-$g"
+              python experiments/publish_results.py "sum/$run-$g" "phase1-resummary/$run-$g"
+            done
+          done

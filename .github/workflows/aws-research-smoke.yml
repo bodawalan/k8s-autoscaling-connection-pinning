@@ -1,0 +1,68 @@
+name: AWS research deployment smoke test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: paper1-aws-deployment
+  cancel-in-progress: false
+env:
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+  RESEARCH_VPC_ID: ${{ vars.RESEARCH_VPC_ID }}
+  RESEARCH_SUBNET_ID: ${{ vars.RESEARCH_SUBNET_ID }}
+  RESEARCH_SECURITY_GROUP_ID: ${{ vars.RESEARCH_SECURITY_GROUP_ID }}
+  RESEARCH_AMI_ID: ${{ vars.RESEARCH_AMI_ID }}
+  RESEARCH_PROJECT_TAG: ${{ vars.RESEARCH_PROJECT_TAG }}
+  RESEARCH_INSTANCE_PROFILE: ${{ vars.RESEARCH_INSTANCE_PROFILE }}
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 1800
+          role-session-name: Paper1Smoke
+      - name: Launch one tagged smoke instance
+        id: launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = ${{ vars.AWS_ACCOUNT_ID }}
+          existing=$(aws ec2 describe-instances --filters Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} Name=instance-state-name,Values=pending,running,stopping,stopped --query 'length(Reservations[].Instances[])' --output text)
+          test "$existing" = 0
+          id=$(aws ec2 run-instances --client-token "paper1-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --image-id ${{ vars.RESEARCH_AMI_ID }} --instance-type c6i.large --count 1 --iam-instance-profile Name=ResearchEC2InstanceRole --network-interfaces 'DeviceIndex=0,SubnetId=${{ vars.RESEARCH_SUBNET_ID }},Groups=${{ vars.RESEARCH_SECURITY_GROUP_ID }},AssociatePublicIpAddress=true,DeleteOnTermination=true' --metadata-options HttpTokens=required,HttpEndpoint=enabled --instance-initiated-shutdown-behavior terminate --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":30,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' --tag-specifications "ResourceType=instance,Tags=[{Key=Project,Value=${{ vars.RESEARCH_PROJECT_TAG }}},{Key=RunId,Value=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}},{Key=Name,Value=paper1-smoke}]" "ResourceType=volume,Tags=[{Key=Project,Value=${{ vars.RESEARCH_PROJECT_TAG }}}]" "ResourceType=network-interface,Tags=[{Key=Project,Value=${{ vars.RESEARCH_PROJECT_TAG }}}]" --user-data '#!/bin/bash
+          shutdown -h +25' --query 'Instances[0].InstanceId' --output text)
+          echo "instance_id=$id" >> "$GITHUB_OUTPUT"
+          echo "SMOKE_INSTANCE=$id"
+      - name: Wait for SSM and verify host
+        env:
+          INSTANCE_ID: ${{ steps.launch.outputs.instance_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          online=false
+          for i in $(seq 1 36); do
+            status=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE_ID" --query 'InstanceInformationList[0].PingStatus' --output text)
+            if [ "$status" = Online ]; then online=true; break; fi
+            sleep 10
+          done
+          test "$online" = true
+          command=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript --timeout-seconds 60 --parameters '{"commands":["set -eu","echo SMOKE_OK","nproc","free -m","cat /etc/os-release","df -h /","curl -fsS --max-time 15 https://github.com/ -o /dev/null","echo OUTBOUND_OK"]}' --query Command.CommandId --output text)
+          aws ssm wait command-executed --command-id "$command" --instance-id "$INSTANCE_ID"
+          aws ssm get-command-invocation --command-id "$command" --instance-id "$INSTANCE_ID" --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' --output json
+      - name: Terminate only this smoke-test attempt
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          ids=$(aws ec2 describe-instances --filters Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} Name=tag:RunId,Values="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" Name=vpc-id,Values=${{ vars.RESEARCH_VPC_ID }} Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[].Instances[].InstanceId' --output text)
+          if [ -n "$ids" ] && [ "$ids" != None ]; then
+            aws ec2 terminate-instances --instance-ids $ids --output json
+            aws ec2 wait instance-terminated --instance-ids $ids
+          fi
+          echo "SMOKE_CLEANUP_COMPLETE"

@@ -1,0 +1,92 @@
+name: B5 LOW growth behavior pilot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/b5-low-growth-pilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  low-growth-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+          pytest -q
+      - uses: grafana/setup-k6-action@v1
+      - name: Install k3d
+        run: curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+      - name: Create cluster
+        run: |
+          timeout 180s k3d cluster create b5-low-growth --agents 1 --port "8080:80@loadbalancer" --wait
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+          if kubectl -n kube-system get deployment/traefik >/dev/null 2>&1; then
+            kubectl -n kube-system rollout status deployment/traefik --timeout=180s
+          else
+            kubectl -n kube-system wait --for=condition=Ready pod -l app.kubernetes.io/name=traefik --timeout=180s
+          fi
+      - name: Build and deploy low-gate B5
+        run: |
+          docker build -t k8s-db-aware-autoscaling:latest .
+          k3d image import k8s-db-aware-autoscaling:latest -c b5-low-growth
+          kubectl apply -f k8s/base.yaml
+          kubectl apply -f k8s/b2-pilot-service.yaml
+          kubectl -n db-aware-autoscaling rollout status statefulset/postgres --timeout=180s
+          kubectl -n db-aware-autoscaling rollout status deployment/app --timeout=180s
+          kubectl -n db-aware-autoscaling exec -i statefulset/postgres -- psql -U postgres -d experiment -v ON_ERROR_STOP=1 < experiments/sql/calibration_schema.sql
+          kubectl apply -f k8s/b5-adaptive.yaml
+          kubectl -n db-aware-autoscaling set env deployment/b5-controller B5_INITIAL_GATE=1 B5_GATE_MIN=1 B5_GATE_MAX=8 B5_INCREASE_COOLDOWN_SECONDS=20
+          kubectl -n db-aware-autoscaling rollout status deployment/b5-controller --timeout=180s
+          kubectl -n db-aware-autoscaling rollout restart deployment/app
+          kubectl -n db-aware-autoscaling rollout status deployment/app --timeout=180s
+          kubectl -n db-aware-autoscaling scale deployment/app --replicas=2
+          sleep 10
+          curl -fsS http://127.0.0.1:8080/health/db
+      - name: Run LOW-state admission-pressure probe
+        run: |
+          mkdir -p results/b5-low-growth
+          k6 run --summary-export results/b5-low-growth/k6-summary.json \
+            -e BASE_URL=http://127.0.0.1:8080 \
+            -e CPU_MS=0 -e START_RPS=150 -e MID_RPS=250 -e PEAK_RPS=300 \
+            -e RAMP1=30s -e RAMP2=30s -e HOLD=90s -e RAMP_DOWN=20s \
+            -e PREALLOCATED_VUS=250 -e MAX_VUS=700 \
+            workloads/k6/baseline-pilot.js | tee results/b5-low-growth/k6.log
+      - name: Capture and verify LOW growth
+        if: always()
+        run: |
+          mkdir -p results/b5-low-growth
+          kubectl -n db-aware-autoscaling logs deployment/b5-controller > results/b5-low-growth/controller.log 2>&1 || true
+          python - <<'PY'
+          import json, pathlib
+          p=pathlib.Path('results/b5-low-growth/controller.log')
+          ds=[]
+          for line in p.read_text(errors='replace').splitlines() if p.exists() else []:
+              if 'B5_DECISION ' in line:
+                  try: ds.append(json.loads(line.split('B5_DECISION ',1)[1]))
+                  except json.JSONDecodeError: pass
+          changes=[d for d in ds if d.get('before') != d.get('gate_limit')]
+          low=[d for d in changes if d['gate_limit'] > d['before'] and 'database low' in d.get('reason','')]
+          med=[d for d in changes if d['gate_limit'] > d['before'] and 'database medium' in d.get('reason','')]
+          out={'decision_count':len(ds),'changes':changes,'low_increases':low,'medium_increases':med,'observed_low_growth':bool(low),'low_growth_steps':[d['gate_limit']-d['before'] for d in low]}
+          pathlib.Path('results/b5-low-growth/analysis.json').write_text(json.dumps(out,indent=2))
+          print(json.dumps(out,indent=2))
+          PY
+          kubectl -n db-aware-autoscaling get deploy,pods -o wide > results/b5-low-growth/kubernetes.txt 2>&1 || true
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b5-low-growth-evidence
+          path: results/b5-low-growth/
+          retention-days: 30

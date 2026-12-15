@@ -1,0 +1,84 @@
+name: AWS Phase 1
+on:
+  workflow_dispatch:
+    inputs:
+      groups:
+        description: "JSON list of groups to run, e.g. [\"A1\",\"A2\"]"
+        required: true
+        default: '["A1"]'
+permissions:
+  contents: write
+  id-token: write
+concurrency:
+  group: paper1-aws-deployment
+  cancel-in-progress: false
+env:
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+  RESEARCH_VPC_ID: ${{ vars.RESEARCH_VPC_ID }}
+  RESEARCH_SUBNET_ID: ${{ vars.RESEARCH_SUBNET_ID }}
+  RESEARCH_SECURITY_GROUP_ID: ${{ vars.RESEARCH_SECURITY_GROUP_ID }}
+  RESEARCH_AMI_ID: ${{ vars.RESEARCH_AMI_ID }}
+  RESEARCH_PROJECT_TAG: ${{ vars.RESEARCH_PROJECT_TAG }}
+  RESEARCH_INSTANCE_PROFILE: ${{ vars.RESEARCH_INSTANCE_PROFILE }}
+jobs:
+  phase1:
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(inputs.groups) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GROUP: ${{ matrix.group }}
+      COMPARISON_BLOCK: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 3600
+          role-session-name: Paper1Phase1
+      - name: Confirm no active research resources before launch
+        run: |
+          set -euo pipefail
+          aws ec2 describe-instances --filters Name=vpc-id,Values=${{ vars.RESEARCH_VPC_ID }} Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down --query 'Reservations[].Instances[].{ID:InstanceId,State:State.Name}' --output json > /tmp/active-research.json
+          cat /tmp/active-research.json
+          python -c 'import json; assert not json.load(open("/tmp/active-research.json")), "Previous research resources still active"'
+      - name: Run group
+        run: |
+          python -m pip install boto3 pyyaml
+          python -m py_compile experiments/aws_phase1.py experiments/aws_validate_environment.py experiments/aws_calibrate_database.py experiments/phase1_summarize.py experiments/publish_results.py
+          PYTHONPATH=experiments timeout 40m python experiments/aws_phase1.py
+      - name: Verify cleanup
+        if: always()
+        run: |
+          set -euo pipefail
+          PYTHONPATH=experiments python - <<'PY'
+          import json
+          from aws_validate_environment import OUT, LAUNCHED_IDS, cleanup_research
+          p = OUT / "launched-instance-ids.json"
+          if p.exists():
+              LAUNCHED_IDS.update(json.loads(p.read_text()))
+          cleanup_research()
+          PY
+          aws ec2 describe-volumes --filters Name=tag:Project,Values=${{ vars.RESEARCH_PROJECT_TAG }} --query 'Volumes[].{ID:VolumeId,State:State}' --output json > /tmp/research-volumes.json
+          cat /tmp/research-volumes.json
+          python -c 'import json; assert not json.load(open("/tmp/research-volumes.json")), "Research volumes remain"'
+      - name: Summarize and publish compact results
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python experiments/phase1_summarize.py aws-validation-evidence phase1-summary
+          python experiments/publish_results.py phase1-summary "phase1/${{ github.run_id }}-${{ matrix.group }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase1-${{ github.run_id }}-${{ matrix.group }}
+          path: aws-validation-evidence/
+          retention-days: 90

@@ -1,0 +1,36 @@
+name: Verify dedicated research network
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aws-verify-research-network.yml"
+permissions:
+  contents: read
+  id-token: write
+env:
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+  RESEARCH_VPC_ID: ${{ vars.RESEARCH_VPC_ID }}
+  RESEARCH_SUBNET_ID: ${{ vars.RESEARCH_SUBNET_ID }}
+  RESEARCH_SECURITY_GROUP_ID: ${{ vars.RESEARCH_SECURITY_GROUP_ID }}
+  RESEARCH_AMI_ID: ${{ vars.RESEARCH_AMI_ID }}
+  RESEARCH_PROJECT_TAG: ${{ vars.RESEARCH_PROJECT_TAG }}
+  RESEARCH_INSTANCE_PROFILE: ${{ vars.RESEARCH_INSTANCE_PROFILE }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 900
+          role-session-name: Paper1NetworkCheck
+      - name: Inspect dedicated network only
+        run: |
+          set -euo pipefail
+          aws ec2 describe-vpcs --vpc-ids ${{ vars.RESEARCH_VPC_ID }} --query 'Vpcs[].{Id:VpcId,CIDR:CidrBlock,State:State}' --output json
+          aws ec2 describe-subnets --subnet-ids ${{ vars.RESEARCH_SUBNET_ID }} --query 'Subnets[].{Id:SubnetId,VPC:VpcId,AZ:AvailabilityZone,PublicIP:MapPublicIpOnLaunch,FreeIPs:AvailableIpAddressCount}' --output json
+          aws ec2 describe-security-groups --filters Name=vpc-id,Values=${{ vars.RESEARCH_VPC_ID }} --query 'SecurityGroups[].{Id:GroupId,Name:GroupName,Inbound:IpPermissions,Outbound:IpPermissionsEgress}' --output json

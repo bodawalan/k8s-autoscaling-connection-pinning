@@ -1,0 +1,930 @@
+{
+ "A:hpa-pool4": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 213.4990618731259,
+   "min": 207.03601133257737,
+   "max": 219.20504420349206
+  },
+  "failure_rate": {
+   "mean": 0.00047601664667900825,
+   "min": 0.00035287262939346937,
+   "max": 0.0005580265554990235
+  },
+  "p99_success_ms": {
+   "mean": 2924.39838166,
+   "min": 2868.4158678800018,
+   "max": 3018.1474467
+  },
+  "peak_sessions": {
+   "mean": 37.0,
+   "min": 35.0,
+   "max": 39.0
+  },
+  "peak_active": {
+   "mean": 4.5,
+   "min": 3.0,
+   "max": 6.0
+  },
+  "peak_ready_pods": {
+   "mean": 16.5,
+   "min": 16.0,
+   "max": 17.0
+  },
+  "db_cpu_max": {
+   "mean": 0.5779337035951262,
+   "min": 0.5308641975308642,
+   "max": 0.6228710462287105
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": null,
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.00022359339598767623,
+   "min": 9.846315426714694e-05,
+   "max": 0.0005415473484693082
+  }
+ },
+ "A:static16-pool4": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 507.79382635206053,
+   "min": 507.7910841208703,
+   "max": 507.79574550528406
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 125.13948610000006,
+   "min": 114.90401460000008,
+   "max": 132.77932721
+  },
+  "peak_sessions": {
+   "mean": 64.0,
+   "min": 64.0,
+   "max": 64.0
+  },
+  "peak_active": {
+   "mean": 7.0,
+   "min": 4.0,
+   "max": 9.0
+  },
+  "peak_ready_pods": {
+   "mean": 16.0,
+   "min": 16.0,
+   "max": 16.0
+  },
+  "db_cpu_max": {
+   "mean": 0.5204443884363793,
+   "min": 0.4783653846153846,
+   "max": 0.5793269230769231
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": null,
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "A:static20-pool4": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 507.7921352065638,
+   "min": 507.7907696990432,
+   "max": 507.7954698614017
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 104.20925586750002,
+   "min": 97.89114662000009,
+   "max": 109.81979212
+  },
+  "peak_sessions": {
+   "mean": 80.0,
+   "min": 80.0,
+   "max": 80.0
+  },
+  "peak_active": {
+   "mean": 6.0,
+   "min": 5.0,
+   "max": 7.0
+  },
+  "peak_ready_pods": {
+   "mean": 20.0,
+   "min": 20.0,
+   "max": 20.0
+  },
+  "db_cpu_max": {
+   "mean": 0.522076149538113,
+   "min": 0.4963503649635036,
+   "max": 0.5727923627684964
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": null,
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "A:static8-pool4": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 506.98243707322877,
+   "min": 505.9596216378758,
+   "max": 507.7714896966262
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 341.90784804749995,
+   "min": 319.30928403999997,
+   "max": 363.73766924
+  },
+  "peak_sessions": {
+   "mean": 32.0,
+   "min": 32.0,
+   "max": 32.0
+  },
+  "peak_active": {
+   "mean": 4.5,
+   "min": 4.0,
+   "max": 6.0
+  },
+  "peak_ready_pods": {
+   "mean": 8.0,
+   "min": 8.0,
+   "max": 8.0
+  },
+  "db_cpu_max": {
+   "mean": 0.5419983422599188,
+   "min": 0.5083532219570406,
+   "max": 0.5615763546798029
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": null,
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "B:static20-pool10": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 502.8667310729847,
+   "min": 501.7412252541159,
+   "max": 504.21654240354843
+  },
+  "failure_rate": {
+   "mean": 0.009706852249557484,
+   "min": 0.007040057764576529,
+   "max": 0.011930452192035972
+  },
+  "p99_success_ms": {
+   "mean": 65.12646195500004,
+   "min": 42.08322144000001,
+   "max": 127.49419210000028
+  },
+  "peak_sessions": {
+   "mean": 97.0,
+   "min": 97.0,
+   "max": 97.0
+  },
+  "peak_active": {
+   "mean": 6.5,
+   "min": 5.0,
+   "max": 9.0
+  },
+  "peak_ready_pods": {
+   "mean": 20.0,
+   "min": 20.0,
+   "max": 20.0
+  },
+  "db_cpu_max": {
+   "mean": 0.5861835859210682,
+   "min": 0.5169902912621359,
+   "max": 0.6285714285714286
+  },
+  "pg_slot_errors": {
+   "mean": 1185.75,
+   "min": 858.0,
+   "max": 1459.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 1.373424881648566,
+   "min": 1.2857142857142858,
+   "max": 1.5535714285714286
+  },
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "B:static20-pool10-proxy": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 507.79271234255395,
+   "min": 507.78838897955825,
+   "max": 507.8008514422596
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 109.26796605500002,
+   "min": 88.18717387999999,
+   "max": 146.55856707000004
+  },
+  "peak_sessions": {
+   "mean": 20.0,
+   "min": 20.0,
+   "max": 20.0
+  },
+  "peak_active": {
+   "mean": 5.75,
+   "min": 4.0,
+   "max": 7.0
+  },
+  "peak_ready_pods": {
+   "mean": 20.0,
+   "min": 20.0,
+   "max": 20.0
+  },
+  "db_cpu_max": {
+   "mean": 0.5335102375797004,
+   "min": 0.4733009708737864,
+   "max": 0.5809523809523809
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 1.3189952060531898,
+   "min": 1.2586206896551724,
+   "max": 1.406060606060606
+  },
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "B:static20-pool4": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 507.79556195001953,
+   "min": 507.7946478634538,
+   "max": 507.79734311986846
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 93.915818455,
+   "min": 81.39153361999993,
+   "max": 113.50061806999993
+  },
+  "peak_sessions": {
+   "mean": 80.0,
+   "min": 80.0,
+   "max": 80.0
+  },
+  "peak_active": {
+   "mean": 5.25,
+   "min": 4.0,
+   "max": 6.0
+  },
+  "peak_ready_pods": {
+   "mean": 20.0,
+   "min": 20.0,
+   "max": 20.0
+  },
+  "db_cpu_max": {
+   "mean": 0.5476746456087975,
+   "min": 0.5170731707317073,
+   "max": 0.585956416464891
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 1.2989168589541629,
+   "min": 1.2021857923497268,
+   "max": 1.4285714285714286
+  },
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "B:static20-pool6": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 505.88423721084797,
+   "min": 504.4786944037029,
+   "max": 506.54116896084014
+  },
+  "failure_rate": {
+   "mean": 0.00376827765457621,
+   "min": 0.0024698043849284497,
+   "max": 0.006539594495909676
+  },
+  "p99_success_ms": {
+   "mean": 122.02495114000004,
+   "min": 109.60520770000014,
+   "max": 139.65573799999999
+  },
+  "peak_sessions": {
+   "mean": 97.0,
+   "min": 97.0,
+   "max": 97.0
+  },
+  "peak_active": {
+   "mean": 6.75,
+   "min": 3.0,
+   "max": 11.0
+  },
+  "peak_ready_pods": {
+   "mean": 20.0,
+   "min": 20.0,
+   "max": 20.0
+  },
+  "db_cpu_max": {
+   "mean": 0.6179625410034333,
+   "min": 0.5012224938875305,
+   "max": 0.7365853658536585
+  },
+  "pg_slot_errors": {
+   "mean": 459.25,
+   "min": 301.0,
+   "max": 797.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 1.5591015050081443,
+   "min": 1.4127906976744187,
+   "max": 1.655367231638418
+  },
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "C:hpa-min8-pool4": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 507.6078917045303,
+   "min": 507.2660529848665,
+   "max": 507.7948438342292
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 327.176231375,
+   "min": 302.7720955399999,
+   "max": 346.11087432
+  },
+  "peak_sessions": {
+   "mean": 40.5,
+   "min": 40.0,
+   "max": 42.0
+  },
+  "peak_active": {
+   "mean": 4.25,
+   "min": 3.0,
+   "max": 5.0
+  },
+  "peak_ready_pods": {
+   "mean": 16.5,
+   "min": 16.0,
+   "max": 18.0
+  },
+  "db_cpu_max": {
+   "mean": 0.513455165461659,
+   "min": 0.49759615384615385,
+   "max": 0.5334928229665072
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 32.19471820445453,
+   "min": 1.166189111747851,
+   "max": 125.0
+  },
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "C:hpa-pool4": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 207.9509013362017,
+   "min": 202.52264279886728,
+   "max": 212.26797121754493
+  },
+  "failure_rate": {
+   "mean": 0.0003590608076964578,
+   "min": 0.0002872572676088705,
+   "max": 0.0005088599075844749
+  },
+  "p99_success_ms": {
+   "mean": 2870.85417754,
+   "min": 2795.6527946599995,
+   "max": 2928.7150635000007
+  },
+  "peak_sessions": {
+   "mean": 37.0,
+   "min": 34.0,
+   "max": 40.0
+  },
+  "peak_active": {
+   "mean": 3.75,
+   "min": 3.0,
+   "max": 4.0
+  },
+  "peak_ready_pods": {
+   "mean": 16.0,
+   "min": 16.0,
+   "max": 16.0
+  },
+  "db_cpu_max": {
+   "mean": 0.574418642867631,
+   "min": 0.5491606714628298,
+   "max": 0.6133004926108374
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 8.011426298252646,
+   "min": 5.449101796407185,
+   "max": 11.935064935064934
+  },
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0002235924870854206,
+   "min": 0.00018051578282310274,
+   "max": 0.00026256841137905856
+  }
+ },
+ "C:hpa-pool4-noreuse": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 507.73121232363263,
+   "min": 507.54755222660435,
+   "max": 507.7997692603098
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 62.437704339999996,
+   "min": 42.11396739999999,
+   "max": 114.25817776999997
+  },
+  "peak_sessions": {
+   "mean": 78.0,
+   "min": 76.0,
+   "max": 80.0
+  },
+  "peak_active": {
+   "mean": 4.0,
+   "min": 3.0,
+   "max": 5.0
+  },
+  "peak_ready_pods": {
+   "mean": 19.75,
+   "min": 19.0,
+   "max": 20.0
+  },
+  "db_cpu_max": {
+   "mean": 0.5291438341853436,
+   "min": 0.4878048780487805,
+   "max": 0.5902439024390245
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 1.0986728048273855,
+   "min": 1.0546448087431695,
+   "max": 1.1398963730569949
+  },
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "C:static8-pool4-noreuse": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 507.7990626504368,
+   "min": 507.7959462162976,
+   "max": 507.80102457800444
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 38.3716016175,
+   "min": 33.77794572,
+   "max": 40.971100119999996
+  },
+  "peak_sessions": {
+   "mean": 32.0,
+   "min": 32.0,
+   "max": 32.0
+  },
+  "peak_active": {
+   "mean": 4.25,
+   "min": 4.0,
+   "max": 5.0
+  },
+  "peak_ready_pods": {
+   "mean": 8.0,
+   "min": 8.0,
+   "max": 8.0
+  },
+  "db_cpu_max": {
+   "mean": 0.4746712244219722,
+   "min": 0.45343137254901966,
+   "max": 0.5
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 1.034467552159832,
+   "min": 1.0292553191489362,
+   "max": 1.0432900432900434
+  },
+  "goodput_full_rps": null,
+  "p99_full_ms": null,
+  "connecting_p99_ms": null,
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "D:hpa-min8-pool4": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 507.0072916666667,
+   "min": 506.1375,
+   "max": 507.62916666666666
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 344.46976533249995,
+   "min": 328.27290873,
+   "max": 366.7101278199996
+  },
+  "peak_sessions": {
+   "mean": 42.0,
+   "min": 40.0,
+   "max": 43.0
+  },
+  "peak_active": {
+   "mean": 4.25,
+   "min": 4.0,
+   "max": 5.0
+  },
+  "peak_ready_pods": {
+   "mean": 17.75,
+   "min": 16.0,
+   "max": 19.0
+  },
+  "db_cpu_max": {
+   "mean": 0.569774714451922,
+   "min": 0.4975845410628019,
+   "max": 0.7330210772833723
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 53.58079978813559,
+   "min": 1.30625,
+   "max": 205.5
+  },
+  "goodput_full_rps": {
+   "mean": 507.01145833333334,
+   "min": 506.1458333333333,
+   "max": 507.62916666666666
+  },
+  "p99_full_ms": {
+   "mean": 344.567500000001,
+   "min": 328.2700000000041,
+   "max": 367.0
+  },
+  "connecting_p99_ms": {
+   "mean": 0.21402188499999983,
+   "min": 0.15840547999999977,
+   "max": 0.2854833300000003
+  },
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "D:hpa-pool4": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 211.87395833333335,
+   "min": 208.64166666666668,
+   "max": 220.24583333333334
+  },
+  "failure_rate": {
+   "mean": 0.00044930509364253215,
+   "min": 0.00032831557693254756,
+   "max": 0.0006400840315446541
+  },
+  "p99_success_ms": {
+   "mean": 2932.6475840949984,
+   "min": 2844.6463485999993,
+   "max": 3104.8598892
+  },
+  "peak_sessions": {
+   "mean": 44.0,
+   "min": 35.0,
+   "max": 62.0
+  },
+  "peak_active": {
+   "mean": 5.25,
+   "min": 4.0,
+   "max": 7.0
+  },
+  "peak_ready_pods": {
+   "mean": 16.75,
+   "min": 16.0,
+   "max": 18.0
+  },
+  "db_cpu_max": {
+   "mean": 0.6096958667073034,
+   "min": 0.5493975903614459,
+   "max": 0.6756097560975609
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 8.586894283554237,
+   "min": 6.649635036496351,
+   "max": 10.204819277108435
+  },
+  "goodput_full_rps": {
+   "mean": 211.91145833333331,
+   "min": 208.725,
+   "max": 220.2625
+  },
+  "p99_full_ms": {
+   "mean": 2947.0,
+   "min": 2856.0,
+   "max": 3122.0
+  },
+  "connecting_p99_ms": {
+   "mean": 0.22221695749999998,
+   "min": 0.1645103200000003,
+   "max": 0.2957064499999999
+  },
+  "dropped_fraction": {
+   "mean": 0.0001682074509220997,
+   "min": 9.025715082790423e-05,
+   "max": 0.0003200052513682276
+  }
+ },
+ "D:hpa-pool4-noreuse": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 505.8364583333333,
+   "min": 500.475,
+   "max": 507.80833333333334
+  },
+  "failure_rate": {
+   "mean": 0.00014359092177166583,
+   "min": 0.0,
+   "max": 0.0005743636870866633
+  },
+  "p99_success_ms": {
+   "mean": 177.77255842249983,
+   "min": 47.817873450000036,
+   "max": 531.4941341199996
+  },
+  "peak_sessions": {
+   "mean": 84.0,
+   "min": 79.0,
+   "max": 97.0
+  },
+  "peak_active": {
+   "mean": 4.0,
+   "min": 3.0,
+   "max": 6.0
+  },
+  "peak_ready_pods": {
+   "mean": 20.0,
+   "min": 20.0,
+   "max": 20.0
+  },
+  "db_cpu_max": {
+   "mean": 0.5094722593449108,
+   "min": 0.43980343980343983,
+   "max": 0.5593220338983051
+  },
+  "pg_slot_errors": {
+   "mean": 7.75,
+   "min": 0.0,
+   "max": 31.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 1.0824986241056687,
+   "min": 1.0666666666666667,
+   "max": 1.109704641350211
+  },
+  "goodput_full_rps": {
+   "mean": 505.784375,
+   "min": 500.45,
+   "max": 507.7708333333333
+  },
+  "p99_full_ms": {
+   "mean": 181.25,
+   "min": 55.0,
+   "max": 534.0
+  },
+  "connecting_p99_ms": {
+   "mean": 5.944097249999995,
+   "min": 3.2087005599999996,
+   "max": 12.4387755
+  },
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "D:static8-pool4-noreuse": {
+  "n": 4,
+  "goodput_rps": {
+   "mean": 507.80625,
+   "min": 507.8041666666667,
+   "max": 507.80833333333334
+  },
+  "failure_rate": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "p99_success_ms": {
+   "mean": 39.5240742625,
+   "min": 32.39042715,
+   "max": 45.849194559999994
+  },
+  "peak_sessions": {
+   "mean": 32.0,
+   "min": 32.0,
+   "max": 32.0
+  },
+  "peak_active": {
+   "mean": 4.75,
+   "min": 4.0,
+   "max": 6.0
+  },
+  "peak_ready_pods": {
+   "mean": 8.0,
+   "min": 8.0,
+   "max": 8.0
+  },
+  "db_cpu_max": {
+   "mean": 0.48111529515345125,
+   "min": 0.43552311435523117,
+   "max": 0.5450121654501217
+  },
+  "pg_slot_errors": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "pod_cpu_max_over_median_busy": {
+   "mean": 1.0410147190792352,
+   "min": 1.032258064516129,
+   "max": 1.04989604989605
+  },
+  "goodput_full_rps": {
+   "mean": 507.6958333333333,
+   "min": 507.68333333333334,
+   "max": 507.7083333333333
+  },
+  "p99_full_ms": {
+   "mean": 43.75,
+   "min": 34.0,
+   "max": 55.0
+  },
+  "connecting_p99_ms": {
+   "mean": 6.990196147499998,
+   "min": 3.26977442,
+   "max": 14.038910919999987
+  },
+  "dropped_fraction": {
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ }
+}
