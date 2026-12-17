@@ -15,3 +15,10 @@ build/
 results/raw/
 results/tmp/
 .DS_Store
+
+# LaTeX build files
+paper/*.aux
+paper/*.fdb_latexmk
+paper/*.fls
+paper/*.log
+paper/*.out

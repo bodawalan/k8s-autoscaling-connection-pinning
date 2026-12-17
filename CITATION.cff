@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+message: "If you use this software or data, please cite it as below."
+title: "Scaling Out Is Not Load Balancing: code, protocols and data"
+type: software
+authors:
+  - family-names: Bodawala
+    given-names: Nishit
+    affiliation: Independent Researcher
+    orcid: "https://orcid.org/0009-0004-5965-9499"
+repository-code: "https://github.com/bodawalan/k8s-autoscaling-connection-pinning"
+license: MIT
+version: "1.0.0"
+date-released: "2026-12-16"
+keywords:
+  - Kubernetes
+  - autoscaling
+  - Horizontal Pod Autoscaler
+  - load balancing
+  - connection pooling
+  - PostgreSQL
+  - microservices
+  - performance evaluation
+abstract: >-
+  Code, pre-registered protocols, compact data and manuscript for a controlled
+  study of a database-backed Kubernetes service under bursty load. In 64 runs
+  across 16 AWS deployments, persistent client connections that stayed on the
+  initial pods explained most of the HPA's SLO-goodput deficit, while exceeding
+  the PostgreSQL connection limit reduced goodput by about 1%.
+preferred-citation:
+  type: article
+  title: "Scaling Out Is Not Load Balancing: Client Connection Pinning Outweighs Database Connection Effects in Reactive Kubernetes Autoscaling"
+  authors:
+    - family-names: Bodawala
+      given-names: Nishit
+      orcid: "https://orcid.org/0009-0004-5965-9499"
+  year: 2026
+  notes: Preprint

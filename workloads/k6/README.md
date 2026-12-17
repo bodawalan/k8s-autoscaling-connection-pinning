@@ -9,7 +9,9 @@ k6 run -e BASE_URL=http://localhost:8000 workloads/k6/steady.js
 k6 run -e BASE_URL=http://localhost:8000 -e PEAK_VUS=100 workloads/k6/ramp.js
 ```
 
-Available workloads:
+**Workload used in the paper:** `phase1.js`, an open-loop ramping arrival rate (100 to 650 requests/s over 240 s) against `/work/calibration` with 4 ms of CPU work and about 10% writes. It tags each request with a 10 s window, counts good requests (HTTP 200 within the SLO), and also records full client-observed time including connection setup. `NO_REUSE=1` disables connection reuse. `baseline-pilot.js` is the earlier version without window tags.
+
+Earlier workloads:
 
 - `steady.js`: constant concurrency for a stable-load control period.
 - `ramp.js`: gradual scale-up, hold, and scale-down.

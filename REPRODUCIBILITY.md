@@ -1,6 +1,8 @@
 # Reproducibility protocol
 
-This document defines the minimum protocol for producing evidence from this repository. It is intentionally procedural: it does not contain benchmark values or performance conclusions.
+This document defines the minimum protocol for producing evidence from this repository. It is procedural; results are in `paper/` and `research/phase1-results.md`.
+
+The campaigns reported in the paper were run on AWS with `experiments/aws_phase1.py` through `.github/workflows/aws-phase1.yml` (see the last section). The general protocol below also applies to local clusters run with `experiments/run_experiment.py`.
 
 ## 1. Record the immutable inputs
 
@@ -41,9 +43,9 @@ Examples of repository-defined comparison paths include the fixed-pool HPA manif
 Before load generation, verify that:
 
 ```bash
-kubectl get pods -n db-autoscaling
-kubectl get deployments -n db-autoscaling
-kubectl get hpa -n db-autoscaling
+kubectl get pods -n db-aware-autoscaling
+kubectl get deployments -n db-aware-autoscaling
+kubectl get hpa -n db-aware-autoscaling
 ```
 
 reports the expected objects and that the application readiness endpoint succeeds. Save or describe any manual configuration changes that are not represented by committed manifests.
@@ -110,8 +112,9 @@ A result is not reproducible from this repository alone unless the accompanying 
 - analysis command and generated tables/figures;
 - exclusions, failed runs, and deviations from the protocol.
 
-Until those items and actual measurements exist, repository documentation should describe hypotheses, implementation, and evaluation methodology rather than claim measured improvements.
-## Running the AWS campaigns in your own account
+For the paper, these items are recorded in `research/phase1-protocol.md`, the workflow definitions, `paper/data/` and `paper/summary.json`.
+
+## 9. Running the AWS campaigns in your own account the AWS campaigns in your own account
 
 The AWS workflows and `experiments/aws_*.py` read every account-specific identifier from configuration. Nothing account-specific is committed. Before running them, set these GitHub repository variables (Settings > Secrets and variables > Actions > Variables):
 
@@ -123,5 +126,7 @@ The AWS workflows and `experiments/aws_*.py` read every account-specific identif
 | `RESEARCH_AMI_ID` | Ubuntu AMI for all hosts |
 | `RESEARCH_PROJECT_TAG` | Tag used to find and clean up research resources |
 | `RESEARCH_INSTANCE_PROFILE` | EC2 instance profile with SSM access |
+
+Then start `AWS Phase 1` from the Actions tab with a JSON list of groups, for example `["C1"]`. Campaigns and treatment orders are defined in `experiments/aws_phase1.py`. Each group publishes compact results to a `results` branch and uploads raw evidence as a workflow artifact.
 
 Database passwords are generated per deployment and masked in logs. The PostgreSQL passwords in `k8s/` are development-only defaults for local ephemeral clusters.

@@ -1,6 +1,6 @@
 # Kubernetes base manifests
 
-`base.yaml` provides the reproducible base deployment used before applying experiment-specific autoscaling configurations. It intentionally does not define an HPA; the fixed-pool HPA baseline is the next implementation stage.
+`base.yaml` provides the reproducible base deployment used before applying experiment-specific autoscaling configurations. It does not define an HPA; `hpa-fixed-pool.yaml` adds the HPA used in the paper, and `b3b-replica-safe.yaml` sets the pool of 4 connections per pod.
 
 For local smoke tests, build the application image as `k8s-db-aware-autoscaling:latest` and load it into the local cluster before applying the manifest.
 

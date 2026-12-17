@@ -1,0 +1,24 @@
+{
+  "title": "Scaling Out Is Not Load Balancing: code, pre-registered protocols, data and manuscript",
+  "upload_type": "software",
+  "description": "<p>Code, pre-registered protocols, compact data and manuscript for a controlled study of a database-backed Kubernetes service (K3s, FastAPI/asyncpg, PostgreSQL 16, k6) under an open-loop burst peaking at 650 requests/s with a 400 ms SLO.</p><p>In 64 runs across 16 independent AWS deployments, the Horizontal Pod Autoscaler served 203-220 requests/s within the SLO, while pre-scaled deployments served the whole offered load (about 508 requests/s). After scale-out, the two pods present before the load began still carried 57-65% of application CPU. Disabling client connection reuse, or raising the HPA floor to 8 pods, recovered the lost goodput, and the result held when connection setup time was included. Exceeding the PostgreSQL connection limit reduced goodput by about 1%, and PgBouncer removed the resulting failures.</p><p>Code is MIT-licensed; the manuscript, figures and data are licensed CC BY 4.0.</p>",
+  "creators": [
+    {
+      "name": "Bodawala, Nishit",
+      "affiliation": "Independent Researcher",
+      "orcid": "0009-0004-5965-9499"
+    }
+  ],
+  "license": "MIT",
+  "access_right": "open",
+  "keywords": [
+    "Kubernetes",
+    "autoscaling",
+    "Horizontal Pod Autoscaler",
+    "load balancing",
+    "connection pooling",
+    "PostgreSQL",
+    "microservices",
+    "performance evaluation"
+  ]
+}
