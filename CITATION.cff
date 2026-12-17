@@ -7,10 +7,10 @@ authors:
     given-names: Nishit
     affiliation: Independent Researcher
     orcid: "https://orcid.org/0009-0004-5965-9499"
-doi: "10.5281/zenodo.25315420"
+doi: "10.5281/zenodo.25316037"
 repository-code: "https://github.com/bodawalan/k8s-autoscaling-connection-pinning"
 license: MIT
-version: "1.0.0"
+version: "1.0.1"
 date-released: "2026-12-16"
 keywords:
   - Kubernetes

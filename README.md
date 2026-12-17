@@ -1,6 +1,6 @@
 # Scaling Out Is Not Load Balancing
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25315420.svg)](https://doi.org/10.5281/zenodo.25315420)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25316037.svg)](https://doi.org/10.5281/zenodo.25316037)
 
 Code, pre-registered protocols, data and manuscript for:
 
@@ -66,7 +66,7 @@ The AWS campaigns run from GitHub Actions in your own AWS account, using OIDC an
 
 ## Citation and license
 
-Cite using [`CITATION.cff`](CITATION.cff) (GitHub shows a "Cite this repository" button) or the archived release: Nishit Bodawala (2026). *Scaling Out Is Not Load Balancing: code, pre-registered protocols, data and manuscript* (v1.0.0). Zenodo. https://doi.org/10.5281/zenodo.25315420
+Cite using [`CITATION.cff`](CITATION.cff) (GitHub shows a "Cite this repository" button) or the archived release: Nishit Bodawala (2026). *Scaling Out Is Not Load Balancing: code, pre-registered protocols, data and manuscript* (v1.0.1). Zenodo. https://doi.org/10.5281/zenodo.25316037
 
 - Code: MIT License ([`LICENSE`](LICENSE)).
 - Manuscript, figures and data (`paper/`, `research/`): Creative Commons Attribution 4.0 International ([`LICENSE-CC-BY-4.0.md`](LICENSE-CC-BY-4.0.md)).
