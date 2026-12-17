@@ -7,6 +7,7 @@ authors:
     given-names: Nishit
     affiliation: Independent Researcher
     orcid: "https://orcid.org/0009-0004-5965-9499"
+doi: "10.5281/zenodo.25315420"
 repository-code: "https://github.com/bodawalan/k8s-autoscaling-connection-pinning"
 license: MIT
 version: "1.0.0"

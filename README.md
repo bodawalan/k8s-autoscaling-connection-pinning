@@ -1,5 +1,7 @@
 # Scaling Out Is Not Load Balancing
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25315420.svg)](https://doi.org/10.5281/zenodo.25315420)
+
 Code, pre-registered protocols, data and manuscript for:
 
 > Nishit Bodawala. *Scaling Out Is Not Load Balancing: Client Connection Pinning Outweighs Database Connection Effects in Reactive Kubernetes Autoscaling.* Preprint, December 2026. [`paper/main.pdf`](paper/main.pdf)
@@ -64,7 +66,7 @@ The AWS campaigns run from GitHub Actions in your own AWS account, using OIDC an
 
 ## Citation and license
 
-Cite using [`CITATION.cff`](CITATION.cff) (GitHub shows a "Cite this repository" button) or the Zenodo DOI of the release you used.
+Cite using [`CITATION.cff`](CITATION.cff) (GitHub shows a "Cite this repository" button) or the archived release: Nishit Bodawala (2026). *Scaling Out Is Not Load Balancing: code, pre-registered protocols, data and manuscript* (v1.0.0). Zenodo. https://doi.org/10.5281/zenodo.25315420
 
 - Code: MIT License ([`LICENSE`](LICENSE)).
 - Manuscript, figures and data (`paper/`, `research/`): Creative Commons Attribution 4.0 International ([`LICENSE-CC-BY-4.0.md`](LICENSE-CC-BY-4.0.md)).
